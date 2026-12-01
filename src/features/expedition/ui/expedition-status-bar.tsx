@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import {
   ShieldCheck,
   User,
@@ -9,7 +9,10 @@ import {
   Sliders,
   Terminal,
   ChevronDown,
+  Sun,
+  Moon,
 } from 'lucide-react';
+import { useTheme } from 'next-themes';
 import { Button } from '@/shared/ui/button';
 import { TransportManager } from '@/core/transport';
 import { ChaosSimulator, type ChaosConfig } from '@/core/transport/chaos-simulator';
@@ -23,18 +26,51 @@ import { AuthModal } from '@/features/auth';
 import { ChaosDialog } from './chaos-dialog';
 import { AuditLogDialog } from './audit-log-dialog';
 import { RoleActionHud } from './role-action-hud';
+import { cn } from '@/shared/lib/utils';
+
+const SSR_DEFAULT_TRANSPORT_STATUS: TransportStatus = {
+  activeChannel: 'INTERNET',
+  isInternetOnline: true,
+  isMeshOnline: true,
+  queuedCount: 0,
+  totalPacketsSent: 0,
+  totalPacketsDropped: 0,
+  meshSignalDbm: -82,
+};
+
+const SSR_DEFAULT_SESSION: AuthSession = {
+  uid: 'guest',
+  email: null,
+  displayName: 'Турист',
+  isAnonymous: true,
+  role: 'hiker',
+  isMfaVerified: false,
+  tokenExpiry: 0,
+  provider: 'anonymous',
+};
+
+const SSR_DEFAULT_CHAOS_CONFIG: ChaosConfig = {
+  forceOfflineInternet: false,
+  forceOfflineMesh: false,
+  packetDropRate: 0,
+  latencyMs: 150,
+  batteryOverride: null,
+};
 
 export default function ExpeditionStatusBar() {
-  // Live status states
-  const [transportStatus, setTransportStatus] = useState<TransportStatus>(() =>
-    TransportManager.getStatus()
-  );
-  const [session, setSession] = useState<AuthSession>(() => Rbac.getSession());
-  const [chaosConfig, setChaosConfig] = useState<ChaosConfig>(() => ChaosSimulator.getConfig());
+  const { resolvedTheme, setTheme } = useTheme();
+  const [mounted, setMounted] = useState(false);
 
-  // GPS state with deadband filtering
+  const [transportStatus, setTransportStatus] = useState<TransportStatus>(
+    SSR_DEFAULT_TRANSPORT_STATUS
+  );
+  const [session, setSession] = useState<AuthSession>(SSR_DEFAULT_SESSION);
+  const [chaosConfig, setChaosConfig] = useState<ChaosConfig>(SSR_DEFAULT_CHAOS_CONFIG);
+
+  // GPS state with deadband filtering (use ref to avoid re-subscribing watchPosition on every fix)
   const [gpsAccuracy, setGpsAccuracy] = useState<number | null>(null);
   const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number } | null>(null);
+  const hasGpsFixRef = useRef(false);
   const locationFilterRef = useRef<LocationFilter>(
     new LocationFilter({ deadbandMeters: 5, minIntervalMs: 5000, adaptiveBatterySavings: true })
   );
@@ -48,13 +84,22 @@ export default function ExpeditionStatusBar() {
   const [isChaosModalOpen, setIsChaosModalOpen] = useState(false);
   const [isAuditModalOpen, setIsAuditModalOpen] = useState(false);
 
-  // Audit entries state
-  const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>(() =>
-    AuditLogger.getEntries()
-  );
+  // Audit entries state (hydrated on client mount to prevent SSR mismatch)
+  const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
 
-  // Subscriptions to core services
   useEffect(() => {
+    setMounted(true);
+  }, []);
+
+  // Subscriptions to core services (hydrate from client storage after mount)
+  useEffect(() => {
+    const initialChaos = ChaosSimulator.getConfig();
+    setChaosConfig(initialChaos);
+    if (initialChaos.batteryOverride !== null) {
+      setBatteryLevel(initialChaos.batteryOverride);
+    }
+    setAuditEntries(AuditLogger.getEntries());
+
     const unsubTransport = TransportManager.subscribe((status) => {
       setTransportStatus(status);
     });
@@ -79,27 +124,41 @@ export default function ExpeditionStatusBar() {
     };
   }, []);
 
-  // Battery API integration
+  // Battery API integration with proper event listener cleanup
   useEffect(() => {
+    let isMounted = true;
+    let batteryObj: any = null;
+    const handleBatteryChange = () => {
+      if (!isMounted || !batteryObj) return;
+      if (ChaosSimulator.getConfig().batteryOverride === null) {
+        setBatteryLevel(Math.round(batteryObj.level * 100));
+        setIsCharging(Boolean(batteryObj.charging));
+      }
+    };
+
     if (typeof navigator !== 'undefined' && 'getBattery' in navigator) {
       (navigator as any)
         .getBattery()
         .then((battery: any) => {
-          const update = () => {
-            if (ChaosSimulator.getConfig().batteryOverride === null) {
-              setBatteryLevel(Math.round(battery.level * 100));
-              setIsCharging(battery.charging);
-            }
-          };
-          update();
-          battery.addEventListener('levelchange', update);
-          battery.addEventListener('chargingchange', update);
+          if (!isMounted) return;
+          batteryObj = battery;
+          handleBatteryChange();
+          battery.addEventListener('levelchange', handleBatteryChange);
+          battery.addEventListener('chargingchange', handleBatteryChange);
         })
         .catch(() => {});
     }
+
+    return () => {
+      isMounted = false;
+      if (batteryObj) {
+        batteryObj.removeEventListener('levelchange', handleBatteryChange);
+        batteryObj.removeEventListener('chargingchange', handleBatteryChange);
+      }
+    };
   }, []);
 
-  // Geolocation watch
+  // Geolocation watch (stable subscription — never restarts on coordinate updates)
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('geolocation' in navigator)) return;
 
@@ -118,13 +177,14 @@ export default function ExpeditionStatusBar() {
           timestamp: pos.timestamp,
         });
 
-        if (evaluation.shouldTransmit || !gpsCoords) {
+        if (evaluation.shouldTransmit || !hasGpsFixRef.current) {
+          hasGpsFixRef.current = true;
           setGpsCoords({ lat: raw.lat, lng: raw.lng });
           setGpsAccuracy(raw.acc);
         }
       },
       (err) => {
-        console.warn('Geolocation sensor notice:', err.message);
+        console.warn('[ExpeditionStatusBar] Geolocation notice:', err.message);
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 5000 }
     );
@@ -132,7 +192,7 @@ export default function ExpeditionStatusBar() {
     return () => {
       navigator.geolocation.clearWatch(watchId);
     };
-  }, [session.uid, gpsCoords]);
+  }, [session.uid]);
 
   const getRoleIcon = (role: UserRole) => {
     switch (role) {
@@ -150,11 +210,15 @@ export default function ExpeditionStatusBar() {
   };
 
   const RoleIcon = getRoleIcon(session.role);
+  const isChaosActive =
+    chaosConfig.forceOfflineInternet ||
+    chaosConfig.forceOfflineMesh ||
+    chaosConfig.packetDropRate > 0;
 
   return (
     <>
-      <header className="h-10 sm:h-11 bg-card/90 backdrop-blur-md border-b border-border/80 px-2 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
-        {/* Left & Middle Telemetry: Active Channel, GPS, Battery */}
+      <header className="h-12 bg-card/95 backdrop-blur-md border-b border-border px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
+        {/* Left Telemetry: Active Channel, GPS, Battery */}
         <TelemetryIndicators
           transportStatus={transportStatus}
           gpsAccuracy={gpsAccuracy}
@@ -163,44 +227,62 @@ export default function ExpeditionStatusBar() {
           isCharging={isCharging}
         />
 
-        {/* Contextual Role Operations HUD */}
-        <div className="hidden md:flex items-center">
+        {/* Center Contextual Role Operations HUD */}
+        <div className="hidden lg:flex items-center">
           <RoleActionHud
             onOpenChaos={() => setIsChaosModalOpen(true)}
             onOpenAudit={() => setIsAuditModalOpen(true)}
           />
         </div>
 
-        {/* Right controls: RBAC Role switcher, Chaos button, Audit log button */}
-        <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+        {/* Right Controls: Role Switcher, Theme Toggle, Diagnostics, Audit */}
+        <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
           <Button
             variant="outline"
             size="sm"
             onClick={() => setIsAuthModalOpen(true)}
-            className="h-7 sm:h-8 px-2 sm:px-2.5 text-xs gap-1 border-border/80 hover:bg-accent/40"
-            title="Нажмите для смены роли (Hiker, Guide, Rescuer, Admin) и проверки RBAC"
+            className="h-8 px-2.5 text-xs gap-1.5 border-border bg-secondary/40 hover:bg-secondary text-foreground font-medium"
+            title="Переключить роль (Турист, Инструктор, Спасатель, Администратор)"
           >
-            <RoleIcon className="size-3 sm:size-3.5 text-primary shrink-0" />
-            <span className="font-medium text-xs max-w-[80px] sm:max-w-none truncate">
+            <RoleIcon className="size-3.5 text-primary shrink-0" />
+            <span className="max-w-[76px] sm:max-w-none truncate">
               {ROLE_PERMISSIONS[session.role].label.split(' ')[0]}
             </span>
             <ChevronDown className="size-3 text-muted-foreground hidden sm:inline" />
           </Button>
 
+          {mounted && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              className="size-8 text-muted-foreground hover:text-foreground shrink-0"
+              title={
+                resolvedTheme === 'dark'
+                  ? 'Переключить на дневной режим (Glacier Light)'
+                  : 'Переключить на ночной режим (Alpine Night)'
+              }
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="size-4" />
+              ) : (
+                <Moon className="size-4" />
+              )}
+              <span className="sr-only">Переключить тему</span>
+            </Button>
+          )}
+
           <Button
-            variant={
-              chaosConfig.forceOfflineInternet ||
-              chaosConfig.forceOfflineMesh ||
-              chaosConfig.packetDropRate > 0
-                ? 'destructive'
-                : 'ghost'
-            }
+            variant={isChaosActive ? 'destructive' : 'ghost'}
             size="icon"
             onClick={() => setIsChaosModalOpen(true)}
-            className="size-7 sm:size-8 text-muted-foreground hover:text-foreground shrink-0"
-            title="Хаос-тестирование: обрыв связи, потеря пакетов, задержка"
+            className={cn(
+              'size-8 shrink-0',
+              !isChaosActive && 'text-muted-foreground hover:text-foreground'
+            )}
+            title="Симулятор отказов связи (Хаос-тестирование)"
           >
-            <Sliders className="size-3.5 sm:size-4" />
+            <Sliders className="size-4" />
             <span className="sr-only">Хаос-симулятор</span>
           </Button>
 
@@ -208,16 +290,18 @@ export default function ExpeditionStatusBar() {
             variant="ghost"
             size="icon"
             onClick={() => setIsAuditModalOpen(true)}
-            className="size-7 sm:size-8 text-muted-foreground hover:text-foreground shrink-0"
-            title="Журнал аудита событий безопасности и транспорта"
+            className="size-8 text-muted-foreground hover:text-foreground shrink-0 relative"
+            title="Журнал аудита безопасности и транспорта"
           >
-            <Terminal className="size-3.5 sm:size-4" />
+            <Terminal className="size-4" />
+            {auditEntries.length > 0 && (
+              <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+            )}
             <span className="sr-only">Журнал событий</span>
           </Button>
         </div>
       </header>
 
-      {/* Modular Modals */}
       <AuthModal
         open={isAuthModalOpen}
         onOpenChange={setIsAuthModalOpen}

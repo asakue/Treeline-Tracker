@@ -56,7 +56,7 @@ const coreCapabilities = [
   {
     icon: Bot,
     title: 'Поиск пропавших с Gemini AI',
-    badge: 'Gemini 2.5 Flash',
+    badge: 'Gemini 4 Hydrogen',
     description: 'Интеллектуальный расчет наиболее вероятных секторов поиска туриста на базе погодных условий, опыта, рельефа и Zod-схем.',
   },
   {
@@ -76,7 +76,7 @@ const coreCapabilities = [
 const techStack = [
   { name: 'Next.js 15 (App Router)', category: 'Frontend / Fullstack', description: 'Современный React-фреймворк со standalone-сборкой и API роутами.' },
   { name: 'React 18 & TypeScript 5', category: 'Ядро и Типизация', description: 'Строгая типизация всех слоев предметной области и UI-компонентов.' },
-  { name: 'Google Gemini 2.5 Flash & Genkit', category: 'Искусственный интеллект', description: 'Серверная генерация секторов поиска пропавших (SAR), Zod-валидация и аудит.' },
+  { name: 'Google Gemini 4 Hydrogen & Genkit', category: 'Искусственный интеллект', description: 'Серверная генерация секторов поиска пропавших (SAR), Zod-валидация и аудит.' },
   { name: 'Leaflet, React-Leaflet & MarkerCluster', category: 'Картография', description: 'Интерактивные карты с кластеризацией участников (leaflet.markercluster).' },
   { name: 'OpenTopoMap & CyclOSM', category: 'Топо-слои', description: 'Карты с изолиниями высот, рельефом и горной классификацией троп.' },
   { name: 'BRouter Routing Engine', category: 'Навигация', description: 'Оптимизированный пешеходный алгоритм прокладки треков по тропам.' },
@@ -98,7 +98,7 @@ treeline-tracker/
 │   └── 05-mesh/                 # Спецификация и симуляция протокола MeshCore
 ├── src/
 │   ├── app/                     # Next.js 15 App Router и API эндпоинты (/api/*)
-│   │   ├── api/search-areas/    # Серверный Gemini 2.5 Flash AI эндпоинт (Zod validation)
+│   │   ├── api/search-areas/    # Серверный Gemini 4 Hydrogen AI эндпоинт (Zod validation)
 │   │   ├── api/routes/          # CRUD операции с маршрутами
 │   │   └── api/emergency/       # Обработка экстренных сигналов бедствия SOS
 │   ├── views/                   # Полноэкранные представления (MapView, Profile, Tracker, etc.)

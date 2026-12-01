@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useMemo } from 'react';
 import {
   Card,
   CardContent,
@@ -9,6 +9,7 @@ import {
   CardTitle,
 } from '@/shared/ui/card';
 import { Button } from '@/shared/ui/button';
+import { Input } from '@/shared/ui/input';
 import {
   Plus,
   Waypoints,
@@ -27,10 +28,11 @@ import {
   Inbox,
   AlertCircle,
   ArchiveRestore,
+  Search,
+  X,
 } from 'lucide-react';
 import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/utils';
-import { Separator } from '@/shared/ui/separator';
 import { type Route } from '@/entities/route';
 import CreateRouteForm from '@/features/route-drawing/ui/create-route-form';
 import { useAppContext } from '@/entities/app';
@@ -47,14 +49,16 @@ import {
 import { useToast } from '@/shared/hooks/use-toast';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 
-const difficultyStyles = {
-  'Легко': 'bg-green-500/10 text-green-400 border-green-500/20',
-  'Средне': 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-  'Сложно': 'bg-orange-500/10 text-orange-400 border-orange-500/20',
-  'Очень сложно': 'bg-red-500/10 text-red-400 border-red-500/20',
+const difficultyStyles: Record<string, string> = {
+  'Легко': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
+  'Средне': 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25',
+  'Сложно': 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/25',
+  'Очень сложно': 'bg-destructive/15 text-destructive border-destructive/25',
 };
 
-const typeIcons: { [key: string]: React.ElementType } = {
+const DIFFICULTY_FILTERS = ['Все', 'Легко', 'Средне', 'Сложно', 'Очень сложно'] as const;
+
+const typeIcons: Record<string, React.ElementType> = {
   'Горный': Mountain,
   'Равнинный': Footprints,
   'Сплав': Waves,
@@ -75,28 +79,51 @@ export default function RoutePlanner() {
   const { toast } = useToast();
 
   const [activeTab, setActiveTab] = useState<'active' | 'archive'>('active');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [difficultyFilter, setDifficultyFilter] = useState<string>('Все');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [routeToEdit, setRouteToEdit] = useState<Route | undefined>(undefined);
-  
-  // Permanent delete dialog state
+
   const [isDeleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [routeToDelete, setRouteToDelete] = useState<Route | null>(null);
-  
-  // Clear all archive dialog state
   const [isClearArchiveOpen, setIsClearArchiveOpen] = useState(false);
+
+  const filterRoutes = (list: Route[]) => {
+    const q = searchQuery.trim().toLowerCase();
+    return list.filter((r) => {
+      const matchesDifficulty =
+        difficultyFilter === 'Все' || r.difficulty === difficultyFilter;
+      const matchesSearch =
+        !q ||
+        r.name.toLowerCase().includes(q) ||
+        r.location.toLowerCase().includes(q) ||
+        r.type.toLowerCase().includes(q);
+      return matchesDifficulty && matchesSearch;
+    });
+  };
+
+  const filteredActiveRoutes = useMemo(
+    () => filterRoutes(routes),
+    [routes, searchQuery, difficultyFilter]
+  );
+
+  const filteredArchivedRoutes = useMemo(
+    () => filterRoutes(archivedRoutes),
+    [archivedRoutes, searchQuery, difficultyFilter]
+  );
 
   const handleFormSubmit = async (routeData: Omit<Route, 'id'>, id?: string) => {
     if (id && updateRoute) {
       await updateRoute(id, routeData);
       toast({
         title: 'Маршрут обновлен',
-        description: `Маршрут "${routeData.name}" успешно сохранен.`,
+        description: `Маршрут «${routeData.name}» успешно сохранен.`,
       });
     } else if (addRoute) {
       await addRoute(routeData);
       toast({
         title: 'Маршрут создан',
-        description: `Маршрут "${routeData.name}" добавлен на карту.`,
+        description: `Маршрут «${routeData.name}» добавлен на карту.`,
       });
     }
     setIsFormOpen(false);
@@ -125,7 +152,7 @@ export default function RoutePlanner() {
     await archiveRoute(route.id);
     toast({
       title: 'Маршрут перемещен в архив',
-      description: `"${route.name}" скрыт с карты и перемещен в архив.`,
+      description: `«${route.name}» скрыт с карты и сохранен в архиве.`,
       action: (
         <Button
           variant="outline"
@@ -145,7 +172,7 @@ export default function RoutePlanner() {
     await restoreRoute(route.id);
     toast({
       title: 'Маршрут восстановлен',
-      description: `"${route.name}" снова отображается на карте и доступен в группах.`,
+      description: `«${route.name}» снова отображается на карте и доступен для групп.`,
     });
   };
 
@@ -159,7 +186,7 @@ export default function RoutePlanner() {
       await deleteRoute(routeToDelete.id);
       toast({
         title: 'Маршрут удален навсегда',
-        description: `Маршрут "${routeToDelete.name}" был полностью удален.`,
+        description: `Маршрут «${routeToDelete.name}» полностью удален.`,
       });
     }
     setDeleteDialogOpen(false);
@@ -171,31 +198,29 @@ export default function RoutePlanner() {
       await clearArchive();
       toast({
         title: 'Архив очищен',
-        description: 'Все архивные маршруты были удалены навсегда.',
+        description: 'Все архивные маршруты удалены навсегда.',
       });
     }
     setIsClearArchiveOpen(false);
   };
 
+  const hasFilters = searchQuery.trim().length > 0 || difficultyFilter !== 'Все';
+
   return (
     <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-2xl font-bold text-foreground">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+        <div className="space-y-1">
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">
             Планировщик маршрутов
           </h2>
           <p className="text-sm text-muted-foreground">
-            Создание, редактирование, архивирование и управление маршрутами на карте.
+            Проектирование треков, высотный профиль, фильтрация по сложности и архив экспедиций.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Button
-            variant="default"
-            size="sm"
-            onClick={() => handleOpenForm()}
-            className="gap-2"
-          >
+        <div className="flex items-center gap-2 shrink-0">
+          <Button onClick={() => handleOpenForm()} size="sm" className="gap-1.5 h-10">
             <Plus className="size-4" />
             <span>Новый маршрут</span>
           </Button>
@@ -203,10 +228,10 @@ export default function RoutePlanner() {
             variant="outline"
             size="sm"
             onClick={handleDrawOnMap}
-            className="gap-2"
+            className="gap-1.5 h-10 bg-card"
           >
-            <Pencil className="size-4" />
-            <span className="hidden sm:inline">Рисовать на карте</span>
+            <Pencil className="size-4 text-primary" />
+            <span>Рисовать на карте</span>
           </Button>
         </div>
       </div>
@@ -222,24 +247,70 @@ export default function RoutePlanner() {
         routeToEdit={routeToEdit}
       />
 
-      <Tabs value={activeTab} onValueChange={(v) => setActiveTab(v as 'active' | 'archive')} className="w-full">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border/60 pb-2">
-          <TabsList className="grid w-full sm:w-auto grid-cols-2">
+      {/* Search & Difficulty Filter Bar */}
+      <div className="flex flex-col md:flex-row md:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="size-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Поиск по названию, региону или типу маршрута..."
+            className="pl-9 pr-9 bg-card border-border/80 h-10"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground p-1"
+              aria-label="Очистить поиск"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {DIFFICULTY_FILTERS.map((level) => {
+            const isSelected = difficultyFilter === level;
+            return (
+              <button
+                key={level}
+                type="button"
+                onClick={() => setDifficultyFilter(level)}
+                className={cn(
+                  'px-3 py-1.5 rounded-md text-xs font-medium border transition-colors',
+                  isSelected
+                    ? 'bg-primary text-primary-foreground border-primary'
+                    : 'bg-card text-muted-foreground border-border/80 hover:text-foreground hover:bg-muted/60'
+                )}
+              >
+                {level}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <Tabs
+        value={activeTab}
+        onValueChange={(v) => setActiveTab(v as 'active' | 'archive')}
+        className="w-full"
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-border/60 pb-3">
+          <TabsList className="grid w-full sm:w-auto grid-cols-2 bg-muted/70">
             <TabsTrigger value="active" className="gap-2">
               <Waypoints className="size-4" />
-              <span>Активные маршруты</span>
-              <Badge variant="secondary" className="ml-1 px-1.5 py-0 text-xs font-semibold">
+              <span>Активные</span>
+              <span className="font-mono text-xs px-1.5 py-0.2 rounded bg-background/70 text-foreground">
                 {routes.length}
-              </Badge>
+              </span>
             </TabsTrigger>
             <TabsTrigger value="archive" className="gap-2">
               <Archive className="size-4" />
-              <span>Архив маршрутов</span>
-              {archivedRoutes.length > 0 && (
-                <Badge variant="outline" className="ml-1 px-1.5 py-0 text-xs bg-muted">
-                  {archivedRoutes.length}
-                </Badge>
-              )}
+              <span>Архив</span>
+              <span className="font-mono text-xs px-1.5 py-0.2 rounded bg-background/70 text-muted-foreground">
+                {archivedRoutes.length}
+              </span>
             </TabsTrigger>
           </TabsList>
 
@@ -259,14 +330,14 @@ export default function RoutePlanner() {
         {/* Tab 1: Active Routes */}
         <TabsContent value="active" className="mt-4 space-y-4 focus-visible:outline-none">
           {routes.length === 0 ? (
-            <Card className="bg-card/50 border-dashed border-2 border-border/80 p-8 text-center">
-              <CardContent className="flex flex-col items-center justify-center space-y-3 pt-6">
-                <div className="p-3 bg-muted rounded-full">
-                  <Inbox className="size-8 text-muted-foreground" />
+            <Card className="bg-card/60 border-dashed border border-border p-8 text-center">
+              <CardContent className="flex flex-col items-center justify-center space-y-3 pt-4">
+                <div className="size-12 rounded-xl bg-muted flex items-center justify-center">
+                  <Inbox className="size-6 text-muted-foreground" />
                 </div>
                 <h3 className="font-semibold text-lg text-foreground">Нет активных маршрутов</h3>
                 <p className="text-sm text-muted-foreground max-w-md">
-                  Создайте новый маршрут вручную по координатам или нарисуйте его прямо на интерактивной карте.
+                  Создайте новый маршрут вручную по координатам или проложите трек прямо на интерактивной карте.
                 </p>
                 <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
                   <Button onClick={() => handleOpenForm()} size="sm" className="gap-2">
@@ -280,114 +351,159 @@ export default function RoutePlanner() {
                 </div>
               </CardContent>
             </Card>
+          ) : filteredActiveRoutes.length === 0 ? (
+            <Card className="bg-card/60 border-dashed border border-border p-8 text-center">
+              <CardContent className="flex flex-col items-center space-y-3 pt-4">
+                <p className="text-sm text-muted-foreground">
+                  По текущему фильтру маршруты не найдены.
+                </p>
+                {hasFilters && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setDifficultyFilter('Все');
+                    }}
+                  >
+                    Сбросить фильтры
+                  </Button>
+                )}
+              </CardContent>
+            </Card>
           ) : (
-            <div className="grid grid-cols-1 gap-4">
-              {routes.map((route) => {
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {filteredActiveRoutes.map((route) => {
                 const TypeIcon = typeIcons[route.type] || Footprints;
                 return (
                   <Card
                     key={route.id}
-                    className="bg-card border-border transition-all duration-300 shadow-sm hover:shadow-md"
+                    className="bg-card border-border/80 hover:border-primary/40 transition-colors flex flex-col justify-between overflow-hidden"
                   >
-                    <CardHeader className="pb-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <CardTitle className="text-lg">{route.name}</CardTitle>
-                            <Badge
-                              variant="outline"
-                              className={cn(difficultyStyles[route.difficulty])}
-                            >
-                              {route.difficulty}
-                            </Badge>
+                    <div>
+                      <CardHeader className="p-4 sm:p-5 pb-3">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <CardTitle className="text-base sm:text-lg leading-snug">
+                                {route.name}
+                              </CardTitle>
+                              <Badge
+                                variant="outline"
+                                className={cn(
+                                  'text-[11px] font-medium',
+                                  difficultyStyles[route.difficulty] || ''
+                                )}
+                              >
+                                {route.difficulty}
+                              </Badge>
+                            </div>
+                            <CardDescription className="flex items-center gap-1.5 text-xs pt-1.5">
+                              <MapPin className="size-3.5 text-primary shrink-0" />
+                              <span className="truncate">{route.location}</span>
+                            </CardDescription>
                           </div>
-                          <CardDescription className="flex items-center gap-1.5 text-xs pt-1">
-                            <MapPin className="size-3 shrink-0" />
-                            {route.location}
-                          </CardDescription>
+                        </div>
+                      </CardHeader>
+
+                      <CardContent className="p-4 sm:p-5 pt-1 pb-4">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                          <div className="p-2.5 rounded-lg bg-muted/40 border border-border/50">
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <Waypoints className="size-3.5 text-primary shrink-0" />
+                              Дистанция
+                            </div>
+                            <p className="font-semibold font-mono tabular-nums text-sm text-foreground mt-0.5 truncate">
+                              {route.distance}
+                            </p>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-muted/40 border border-border/50">
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <Clock className="size-3.5 text-primary shrink-0" />
+                              Время
+                            </div>
+                            <p className="font-semibold font-mono tabular-nums text-sm text-foreground mt-0.5 truncate">
+                              {route.time}
+                            </p>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-muted/40 border border-border/50">
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <Mountain className="size-3.5 text-primary shrink-0" />
+                              Высота
+                            </div>
+                            <p className="font-semibold font-mono tabular-nums text-sm text-foreground mt-0.5 truncate">
+                              {route.altitude}
+                            </p>
+                          </div>
+                          <div className="p-2.5 rounded-lg bg-muted/40 border border-border/50">
+                            <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                              <TypeIcon className="size-3.5 text-primary shrink-0" />
+                              Тип
+                            </div>
+                            <p className="font-semibold text-sm text-foreground mt-0.5 truncate">
+                              {route.type}
+                            </p>
+                          </div>
                         </div>
 
-                        <div className="flex items-center gap-1.5 self-end sm:self-auto flex-wrap">
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            className="h-8 gap-1 text-xs"
-                            onClick={() => handleShowOnMap(route)}
-                            title="Посмотреть на карте"
-                          >
-                            <Map className="size-3.5" />
-                            <span className="hidden sm:inline">На карте</span>
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="h-8 gap-1 text-xs"
-                            onClick={() => handleOpenForm(route)}
-                            title="Редактировать параметры маршрута"
-                          >
-                            <Pencil className="size-3.5" />
-                            <span className="hidden sm:inline">Изменить</span>
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="sm"
-                            className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground"
-                            onClick={() => handleArchive(route)}
-                            title="Переместить в архив (скрыть с карты)"
-                          >
-                            <Archive className="size-3.5" />
-                            <span className="hidden sm:inline">В архив</span>
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 text-destructive/70 hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => openDeleteDialog(route)}
-                            title="Удалить маршрут"
-                          >
-                            <Trash2 className="size-4" />
-                            <span className="sr-only">Удалить маршрут</span>
-                          </Button>
+                        <div className="mt-3 flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <LocateFixed className="size-3.5 text-primary shrink-0" />
+                          <span className="font-mono tabular-nums truncate">
+                            {route.coordinates}
+                          </span>
+                          {route.path && route.path.length > 0 && (
+                            <span className="ml-auto text-[11px] font-mono text-muted-foreground shrink-0">
+                              {route.path.length} тчк.
+                            </span>
+                          )}
                         </div>
+                      </CardContent>
+                    </div>
+
+                    <div className="px-4 sm:px-5 py-2.5 border-t border-border/60 bg-muted/25 flex items-center justify-between gap-2">
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        className="h-8 gap-1.5 text-xs font-medium"
+                        onClick={() => handleShowOnMap(route)}
+                      >
+                        <Map className="size-3.5 text-primary" />
+                        На карте
+                      </Button>
+
+                      <div className="flex items-center gap-1">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2.5 gap-1 text-xs"
+                          onClick={() => handleOpenForm(route)}
+                          title="Редактировать параметры маршрута"
+                        >
+                          <Pencil className="size-3.5" />
+                          <span className="hidden sm:inline">Изменить</span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 px-2.5 gap-1 text-xs text-muted-foreground hover:text-foreground"
+                          onClick={() => handleArchive(route)}
+                          title="Переместить в архив"
+                        >
+                          <Archive className="size-3.5" />
+                          <span className="hidden sm:inline">Архив</span>
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-destructive/75 hover:text-destructive hover:bg-destructive/10"
+                          onClick={() => openDeleteDialog(route)}
+                          title="Удалить маршрут"
+                        >
+                          <Trash2 className="size-4" />
+                          <span className="sr-only">Удалить маршрут</span>
+                        </Button>
                       </div>
-                    </CardHeader>
-                    <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm pb-4">
-                      <div className="flex items-center gap-2">
-                        <Waypoints className="size-5 text-muted-foreground shrink-0" />
-                        <div>
-                          <p className="text-xs text-muted-foreground">Расстояние</p>
-                          <p className="font-medium">{route.distance}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Clock className="size-5 text-muted-foreground shrink-0" />
-                        <div>
-                          <p className="text-xs text-muted-foreground">Время в пути</p>
-                          <p className="font-medium">{route.time}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Mountain className="size-5 text-muted-foreground shrink-0" />
-                        <div>
-                          <p className="text-xs text-muted-foreground">Высота</p>
-                          <p className="font-medium">{route.altitude}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <TypeIcon className="size-5 text-muted-foreground shrink-0" />
-                        <div>
-                          <p className="text-xs text-muted-foreground">Тип</p>
-                          <p className="font-medium">{route.type}</p>
-                        </div>
-                      </div>
-                    </CardContent>
-                    <Separator className="w-[96%] mx-auto" />
-                    <CardContent className="pt-3 pb-3">
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <LocateFixed className="size-3.5 shrink-0" />
-                        <span className="truncate">{route.coordinates}</span>
-                      </div>
-                    </CardContent>
+                    </div>
                   </Card>
                 );
               })}
@@ -400,121 +516,112 @@ export default function RoutePlanner() {
           <div className="p-3.5 bg-muted/40 rounded-lg border border-border/60 text-xs text-muted-foreground flex items-start gap-2.5">
             <AlertCircle className="size-4 text-primary shrink-0 mt-0.5" />
             <p>
-              Архив позволяет скрыть неиспользуемые маршруты с карты и из активных списков групп, сохраняя все точки и параметры. Вы можете восстановить их в один клик.
+              Архив скрывает пройденные и сезонные маршруты с карты, сохраняя все точки трека и метаданные. Восстановить любой трек можно в один клик.
             </p>
           </div>
 
-          {archivedRoutes.length === 0 ? (
+          {filteredArchivedRoutes.length === 0 ? (
             <Card className="bg-card/40 border-dashed border border-border p-8 text-center">
-              <CardContent className="flex flex-col items-center justify-center space-y-2 pt-6">
-                <div className="p-3 bg-muted rounded-full">
-                  <Archive className="size-7 text-muted-foreground" />
+              <CardContent className="flex flex-col items-center justify-center space-y-2 pt-4">
+                <div className="size-12 rounded-xl bg-muted flex items-center justify-center">
+                  <Archive className="size-6 text-muted-foreground" />
                 </div>
-                <h3 className="font-semibold text-foreground">Архив пуст</h3>
+                <h3 className="font-semibold text-foreground">
+                  {archivedRoutes.length === 0 ? 'Архив пуст' : 'Совпадений в архиве не найдено'}
+                </h3>
                 <p className="text-xs text-muted-foreground max-w-sm">
-                  Здесь будут сохраняться архивные маршруты. Вы можете отправлять сюда пройденные или сезонные треки.
+                  Отправляйте сюда завершённые маршруты, чтобы поддерживать чистоту рабочей карты.
                 </p>
               </CardContent>
             </Card>
           ) : (
-            <div className="grid grid-cols-1 gap-4">
-              {archivedRoutes.map((route) => {
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {filteredArchivedRoutes.map((route) => {
                 const TypeIcon = typeIcons[route.type] || Footprints;
                 const archivedDateStr = route.archivedAt
                   ? new Date(route.archivedAt).toLocaleDateString('ru-RU', {
                       day: 'numeric',
                       month: 'short',
                       year: 'numeric',
-                      hour: '2-digit',
-                      minute: '2-digit',
                     })
                   : undefined;
 
                 return (
                   <Card
                     key={route.id}
-                    className="bg-card/70 border-border/70 opacity-90 hover:opacity-100 transition-all duration-300 shadow-sm"
+                    className="bg-card/75 border-border/70 flex flex-col justify-between overflow-hidden"
                   >
-                    <CardHeader className="pb-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                        <div>
+                    <CardHeader className="p-4 sm:p-5 pb-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
-                            <CardTitle className="text-lg text-foreground/90">{route.name}</CardTitle>
-                            <Badge variant="outline" className="bg-muted text-muted-foreground text-xs">
+                            <CardTitle className="text-base text-foreground/90">
+                              {route.name}
+                            </CardTitle>
+                            <Badge variant="outline" className="bg-muted text-muted-foreground text-[11px]">
                               В архиве
                             </Badge>
                             <Badge
                               variant="outline"
-                              className={cn(difficultyStyles[route.difficulty], 'opacity-70')}
+                              className={cn(
+                                'text-[11px] opacity-80',
+                                difficultyStyles[route.difficulty] || ''
+                              )}
                             >
                               {route.difficulty}
                             </Badge>
                           </div>
                           <CardDescription className="flex items-center gap-1.5 text-xs pt-1">
                             <MapPin className="size-3 shrink-0" />
-                            {route.location}
+                            <span>{route.location}</span>
                             {archivedDateStr && (
-                              <span className="text-muted-foreground/80 ml-2">
-                                • Архивирован {archivedDateStr}
+                              <span className="text-muted-foreground/80">
+                                • {archivedDateStr}
                               </span>
                             )}
                           </CardDescription>
                         </div>
-
-                        <div className="flex items-center gap-2 self-end sm:self-auto flex-wrap">
-                          <Button
-                            variant="default"
-                            size="sm"
-                            className="h-8 gap-1.5 text-xs bg-primary hover:bg-primary/90"
-                            onClick={() => handleRestore(route)}
-                            title="Восстановить маршрут на карту"
-                          >
-                            <ArchiveRestore className="size-3.5" />
-                            <span>Восстановить</span>
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            className="size-8 text-destructive/70 hover:text-destructive hover:bg-destructive/10"
-                            onClick={() => openDeleteDialog(route)}
-                            title="Удалить маршрут навсегда"
-                          >
-                            <Trash2 className="size-4" />
-                            <span className="sr-only">Удалить навсегда</span>
-                          </Button>
-                        </div>
                       </div>
                     </CardHeader>
-                    <CardContent className="grid grid-cols-2 sm:grid-cols-4 gap-4 text-sm pb-4 text-muted-foreground">
-                      <div className="flex items-center gap-2">
-                        <Waypoints className="size-5 shrink-0" />
-                        <div>
-                          <p className="text-xs">Расстояние</p>
-                          <p className="font-medium text-foreground/80">{route.distance}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Clock className="size-5 shrink-0" />
-                        <div>
-                          <p className="text-xs">Время</p>
-                          <p className="font-medium text-foreground/80">{route.time}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <Mountain className="size-5 shrink-0" />
-                        <div>
-                          <p className="text-xs">Высота</p>
-                          <p className="font-medium text-foreground/80">{route.altitude}</p>
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <TypeIcon className="size-5 shrink-0" />
-                        <div>
-                          <p className="text-xs">Тип</p>
-                          <p className="font-medium text-foreground/80">{route.type}</p>
-                        </div>
+
+                    <CardContent className="p-4 sm:p-5 pt-1 pb-3">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground font-mono tabular-nums">
+                        <span className="inline-flex items-center gap-1">
+                          <Waypoints className="size-3.5" /> {route.distance}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="size-3.5" /> {route.time}
+                        </span>
+                        <span className="inline-flex items-center gap-1">
+                          <Mountain className="size-3.5" /> {route.altitude}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-sans">
+                          <TypeIcon className="size-3.5" /> {route.type}
+                        </span>
                       </div>
                     </CardContent>
+
+                    <div className="px-4 sm:px-5 py-2.5 border-t border-border/60 bg-muted/20 flex items-center justify-between gap-2">
+                      <Button
+                        variant="default"
+                        size="sm"
+                        className="h-8 gap-1.5 text-xs"
+                        onClick={() => handleRestore(route)}
+                      >
+                        <ArchiveRestore className="size-3.5" />
+                        Восстановить
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="size-8 text-destructive/75 hover:text-destructive hover:bg-destructive/10"
+                        onClick={() => openDeleteDialog(route)}
+                        title="Удалить маршрут навсегда"
+                      >
+                        <Trash2 className="size-4" />
+                        <span className="sr-only">Удалить навсегда</span>
+                      </Button>
+                    </div>
                   </Card>
                 );
               })}
@@ -530,10 +637,12 @@ export default function RoutePlanner() {
             <AlertDialogTitle>Удалить маршрут?</AlertDialogTitle>
             <AlertDialogDescription>
               {routeToDelete?.isArchived ? (
-                <>Маршрут <strong>"{routeToDelete?.name}"</strong> будет удален навсегда. Данные трека нельзя будет восстановить.</>
+                <>
+                  Маршрут <strong>«{routeToDelete?.name}»</strong> будет удален навсегда. Данные трека нельзя восстановить.
+                </>
               ) : (
                 <>
-                  Вы можете переместить маршрут <strong>"{routeToDelete?.name}"</strong> в архив, чтобы скрыть его с карты с возможностью восстановления, либо удалить его навсегда.
+                  Вы можете переместить маршрут <strong>«{routeToDelete?.name}»</strong> в архив с возможностью восстановления или удалить его навсегда.
                 </>
               )}
             </AlertDialogDescription>
@@ -572,7 +681,7 @@ export default function RoutePlanner() {
           <AlertDialogHeader>
             <AlertDialogTitle>Очистить весь архив маршрутов?</AlertDialogTitle>
             <AlertDialogDescription>
-              Это действие навсегда удалит все {archivedRoutes.length} архивных маршрутов из памяти устройства. Это действие нельзя отменить.
+              Будут навсегда удалены все {archivedRoutes.length} архивных маршрутов из памяти устройства.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -589,5 +698,3 @@ export default function RoutePlanner() {
     </div>
   );
 }
-
-    

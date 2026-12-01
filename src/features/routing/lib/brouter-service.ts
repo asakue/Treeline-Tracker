@@ -483,7 +483,18 @@ export function addGeoJsonRouteToMap(
       const distance = props['track-length'] ? `${(props['track-length'] / 1000).toFixed(2)} км` : '';
       const ascent = props['filtered ascend'] ? `Набор: +${props['filtered ascend']} м` : '';
       if (distance || ascent) {
-        layer.bindPopup(`<b>Пешеходный маршрут</b><br/>${distance}<br/>${ascent}`);
+        const container = L.DomUtil.create('div', 'space-y-0.5 text-xs');
+        const heading = L.DomUtil.create('div', 'font-bold', container);
+        heading.textContent = 'Пешеходный маршрут';
+        if (distance) {
+          const distEl = L.DomUtil.create('div', '', container);
+          distEl.textContent = distance;
+        }
+        if (ascent) {
+          const ascEl = L.DomUtil.create('div', '', container);
+          ascEl.textContent = ascent;
+        }
+        layer.bindPopup(container);
       }
     }),
   });

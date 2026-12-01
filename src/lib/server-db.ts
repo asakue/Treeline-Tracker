@@ -116,6 +116,9 @@ export const ServerDbService = {
       hikers: group.hikers || [],
     };
     db.groups.push(newGroup);
+    if (db.groups.length > 500) {
+      db.groups = db.groups.slice(-500);
+    }
     return newGroup;
   },
 
@@ -187,6 +190,9 @@ export const ServerDbService = {
       updatedAt: Date.now(),
     };
     db.routes.unshift(newRoute);
+    if (db.routes.length > 500) {
+      db.routes.length = 500;
+    }
     return newRoute;
   },
 
@@ -231,6 +237,9 @@ export const ServerDbService = {
       acknowledgedBy: [],
     };
     db.emergencies.unshift(newEvent);
+    if (db.emergencies.length > 500) {
+      db.emergencies.length = 500;
+    }
     return newEvent;
   },
 

@@ -1,22 +1,46 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
 
-import { suggestSearchAreas, type SuggestSearchAreasOutput } from '@/shared/api/suggest-search-areas-for-lost-hiker';
+import {
+  suggestSearchAreas,
+  type SuggestSearchAreasOutput,
+} from '@/shared/api/suggest-search-areas-for-lost-hiker';
 import { useToast } from '@/shared/hooks/use-toast';
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from '@/shared/ui/form';
+import {
+  Form,
+  FormControl,
+  FormField,
+  FormItem,
+  FormLabel,
+  FormMessage,
+} from '@/shared/ui/form';
 import { Input } from '@/shared/ui/input';
 import { Textarea } from '@/shared/ui/textarea';
 import { Button } from '@/shared/ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
-import { Loader2, Lightbulb, Map } from 'lucide-react';
+import { Badge } from '@/shared/ui/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
+import {
+  Loader2,
+  Map,
+  Radar,
+  AlertTriangle,
+  Crosshair,
+  ShieldAlert,
+  Sparkles,
+  CheckCircle2,
+} from 'lucide-react';
 import { useAppContext } from '@/entities/app';
+import { Rbac } from '@/core/security/rbac-service';
+import type { UserRole } from '@/core/domain/types';
 
 const formSchema = z.object({
-  lastKnownLocation: z.string().min(1, 'Требуется указать последнее известное местоположение.'),
+  lastKnownLocation: z
+    .string()
+    .min(1, 'Требуется указать последнее известное местоположение.'),
   weatherConditions: z.string().min(1, 'Требуется указать погодные условия.'),
   plannedRoute: z.string().min(1, 'Требуется указать планируемый маршрут.'),
 });
@@ -24,19 +48,60 @@ const formSchema = z.object({
 export default function LostHikerTool() {
   const [result, setResult] = useState<SuggestSearchAreasOutput | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [role, setRole] = useState<UserRole>('hiker');
   const { toast } = useToast();
-  const { setView, addMapOverlay } = useAppContext();
+  const { setView, addMapOverlay, activeGroupId, groupsHook, routesHook } = useAppContext();
+
+  useEffect(() => {
+    setRole(Rbac.getSession().role);
+    return Rbac.subscribe((sess) => setRole(sess.role));
+  }, []);
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: {
-      lastKnownLocation: '44.2704° с.ш., 7.6946° в.д.',
-      weatherConditions: 'Переменная облачность, 5°C, ветер 10 км/ч',
-      plannedRoute: 'Намеревался взойти на пик, затем вернуться в базовый лагерь по северному хребту.',
+      lastKnownLocation: '43.3550° с.ш., 42.4390° в.д.',
+      weatherConditions: 'Переменная облачность, 4°C, ветер 18 км/ч, понижение видимости к вечеру',
+      plannedRoute:
+        'Подъём к перевалу по северному хребту с плановым возвращением в базовый лагерь до 18:00.',
     },
   });
 
+  const handlePrefillFromActiveGroup = () => {
+    const groups = groupsHook?.groups || [];
+    const routes = routesHook?.routes || [];
+    const activeGroup = groups.find((g) => g.id === activeGroupId) || groups[0];
+
+    if (!activeGroup) {
+      toast({
+        title: 'Активная группа не найдена',
+        description: 'Создайте группу в разделе «Трекер», чтобы автоматически заполнять данные.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const firstHiker = activeGroup.hikers?.[0];
+    const coords = firstHiker?.lastLocation
+      ? `${firstHiker.lastLocation.latitude.toFixed(4)}° с.ш., ${firstHiker.lastLocation.longitude.toFixed(4)}° в.д.`
+      : firstHiker?.coords || '43.3550° с.ш., 42.4390° в.д.';
+
+    const matchingRoute = routes.find((r) => r.id === activeGroup.routeId);
+    const routeDesc = matchingRoute
+      ? `Маршрут «${matchingRoute.name}» (${matchingRoute.location}), протяжённость ${matchingRoute.distance}, высота ${matchingRoute.altitude}, сложность: ${matchingRoute.difficulty}.`
+      : `Экспедиция «${activeGroup.name}» в районе ${activeGroup.location}, сложность: ${activeGroup.difficulty}.`;
+
+    form.setValue('lastKnownLocation', coords, { shouldValidate: true });
+    form.setValue('plannedRoute', routeDesc, { shouldValidate: true });
+
+    toast({
+      title: 'Данные заполнены из активной группы',
+      description: `Подставлены координаты и маршрут группы «${activeGroup.name}».`,
+    });
+  };
+
   async function onSubmit(values: z.infer<typeof formSchema>) {
+    if (isLoading) return;
     setIsLoading(true);
     setResult(null);
     try {
@@ -46,15 +111,18 @@ export default function LostHikerTool() {
         AuditLogger.log(
           'GPS',
           `[ИИ-ПОИСК SAR] Рассчитаны сектора поиска для координаты ${values.lastKnownLocation}. Уверенность: ${response.confidenceLevel}`,
-          { lastKnownLocation: values.lastKnownLocation, confidence: response.confidenceLevel }
+          {
+            lastKnownLocation: values.lastKnownLocation,
+            confidence: response.confidenceLevel,
+          }
         );
       });
-    } catch (error: any) {
-      console.error("Ошибка при вызове ИИ:", error);
+    } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : String(error);
       toast({
         variant: 'destructive',
-        title: 'Ошибка от ИИ',
-        description: error?.message || 'Не удалось получить предложения. Проверьте консоль для деталей и попробуйте еще раз.',
+        title: 'Ошибка расчёта SAR',
+        description: msg || 'Не удалось получить расчёт секторов поиска. Попробуйте ещё раз.',
       });
     } finally {
       setIsLoading(false);
@@ -62,131 +130,246 @@ export default function LostHikerTool() {
   }
 
   const handleShowOnMap = () => {
-    if (result?.searchAreaPolygon) {
+    if (result?.searchAreaPolygon && result.searchAreaPolygon.length > 0) {
       addMapOverlay({
         id: `search-area-${Date.now()}`,
         type: 'searchArea',
         polygon: result.searchAreaPolygon as [number, number][],
       });
-      setView('map');
-       toast({
-        title: 'Зона поиска добавлена на карту',
-        description: 'Переключитесь на вкладку "Карта", чтобы увидеть полигон.',
+      setView('map', { centerOn: result.searchAreaPolygon[0] as [number, number] });
+      toast({
+        title: 'Сектор поиска нанесён на карту',
+        description: 'Карта отцентрирована на расчётной зоне операции.',
       });
     }
   };
 
-  return (
-    <div className="p-4 md:p-6 space-y-6">
-      <div>
-        <h2 className="text-2xl font-bold text-foreground">Инструмент поиска SOS</h2>
-        <p className="text-sm text-muted-foreground">Предложения по поисковым зонам на основе ИИ.</p>
-      </div>
-      
-      <Card className="bg-card border-border">
-          <CardContent className="p-4">
-              <Form {...form}>
-                <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                  <FormField
-                    control={form.control}
-                    name="lastKnownLocation"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="text-card-foreground">Последнее известное местоположение (GPS)</FormLabel>
-                        <FormControl>
-                          <Input placeholder="например, 40.7128° с.ш., 74.0060° з.д." {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="weatherConditions"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="text-card-foreground">Текущая погода</FormLabel>
-                        <FormControl>
-                          <Input placeholder="например, Ясно, 15°C, легкий ветер" {...field} />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <FormField
-                    control={form.control}
-                    name="plannedRoute"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel className="text-card-foreground">Описание планируемого маршрута</FormLabel>
-                        <FormControl>
-                          <Textarea placeholder="Опишите предполагаемый путь туриста..." {...field} className="h-24" />
-                        </FormControl>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                  <Button type="submit" disabled={isLoading} className="w-full bg-accent text-accent-foreground hover:bg-accent/90">
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Анализ...
-                      </>
-                    ) : (
-                      'Предложить зоны поиска'
-                    )}
-                  </Button>
-                </form>
-              </Form>
-          </CardContent>
-      </Card>
+  const canRunSar = role !== 'hiker';
 
-      {isLoading && (
-        <Card className="bg-card border-border text-center">
-            <CardContent className="p-6">
-                <Loader2 className="mx-auto h-8 w-8 animate-spin text-foreground" />
-                <p className="mt-2 text-muted-foreground/80">ИИ анализирует данные...</p>
-            </CardContent>
-        </Card>
+  return (
+    <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">
+              Поисково-спасательный модуль (SAR)
+            </h2>
+            <Badge
+              variant="outline"
+              className="text-[11px] font-mono bg-primary/10 text-primary border-primary/25 gap-1"
+            >
+              <Sparkles className="size-3" />
+              AI Decision Support
+            </Badge>
+          </div>
+          <p className="text-sm text-muted-foreground">
+            Расчёт вероятных секторов поиска пропавшего участника по рельефу, метеоусловиям и плановому треку.
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={handlePrefillFromActiveGroup}
+          className="gap-1.5 bg-card self-start sm:self-auto h-9"
+        >
+          <Crosshair className="size-4 text-primary" />
+          Заполнить из активной группы
+        </Button>
+      </div>
+
+      {/* Role Notice if Hiker */}
+      {!canRunSar && (
+        <div className="p-3.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs sm:text-sm text-amber-800 dark:text-amber-200 flex items-start gap-2.5">
+          <ShieldAlert className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+          <span>
+            Текущая роль: <strong>Турист</strong>. Для отправки серверного запроса SAR переключите роль на «Проводник» или «Спасатель» в верхней панели статуса.
+          </span>
+        </div>
       )}
 
-      {result && (
-        <Card className="border-accent bg-accent/10">
-            <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-accent">
-                    <Lightbulb />
-                    Предложение ИИ по поиску
-                </CardTitle>
-            </CardHeader>
-          <CardContent className="space-y-4">
-            <div>
-              <h4 className="font-semibold text-card-foreground">Предлагаемые зоны</h4>
-              <p className="text-sm text-card-foreground/80 whitespace-pre-wrap">{result.suggestedSearchAreas}</p>
-            </div>
-              <div className="!mt-6">
-                <h4 className="font-semibold text-card-foreground">Уровень уверенности</h4>
-                <p className="text-sm text-card-foreground/80">{result.confidenceLevel}</p>
-              </div>
+      {/* 2-Column Tactical SAR Workspace */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+        {/* Input Form Column */}
+        <Card className="lg:col-span-5 bg-card border-border/80 shadow-sm">
+          <CardHeader className="p-5 pb-3">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <Radar className="size-4 text-primary" />
+              Исходные данные операции
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Укажите последнюю известную точку фиксации, погоду и маршрут.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="p-5 pt-2">
+            <Form {...form}>
+              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+                <FormField
+                  control={form.control}
+                  name="lastKnownLocation"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Последняя точка (GNSS)
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="43.3550° с.ш., 42.4390° в.д."
+                          className="font-mono text-sm"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="weatherConditions"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Метеоусловия в секторе
+                      </FormLabel>
+                      <FormControl>
+                        <Input
+                          placeholder="Облачно, 5°C, ветер 15 км/ч"
+                          {...field}
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+                <FormField
+                  control={form.control}
+                  name="plannedRoute"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                        Планируемый маршрут и ориентиры
+                      </FormLabel>
+                      <FormControl>
+                        <Textarea
+                          placeholder="Опишите предполагаемый путь туриста, ключевые перевалы и время выхода..."
+                          {...field}
+                          className="min-h-[110px]"
+                        />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
 
-              {/* Explicit Disclaimer (FR-019) */}
-              <div className="p-3 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-200">
-                <span className="font-bold">⚠️ Отказ от ответственности: </span>
-                Результаты расчёта секторов сформированы алгоритмом ИИ как вспомогательная оценка. Окончательное решение о границах развёртывания поисково-спасательных подразделений принимает руководитель спасательной операции (РСО / МЧС).
-              </div>
+                <Button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full h-11 font-semibold gap-2"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" />
+                      Расчёт секторов поиска...
+                    </>
+                  ) : (
+                    <>
+                      <Radar className="size-4" />
+                      Рассчитать зоны поиска
+                    </>
+                  )}
+                </Button>
+              </form>
+            </Form>
+          </CardContent>
+        </Card>
 
-              {result.searchAreaPolygon && result.searchAreaPolygon.length > 0 && (
-                <div className="!mt-4">
-                  <Button onClick={handleShowOnMap} className="w-full">
-                    <Map className="mr-2 h-4 w-4" />
-                    Показать полигон на карте
-                  </Button>
+        {/* Output / Results Column */}
+        <div className="lg:col-span-7 space-y-4">
+          {isLoading && (
+            <Card className="bg-card border-border/80">
+              <CardContent className="p-10 text-center space-y-3">
+                <Loader2 className="mx-auto size-8 animate-spin text-primary" />
+                <p className="text-sm font-medium text-foreground">
+                  Моделирование вероятных зон обнаружения...
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Анализ координат, метеофакторов и вероятного дрейфа от линии маршрута.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
+          {!isLoading && !result && (
+            <Card className="bg-card/60 border-dashed border border-border">
+              <CardContent className="p-8 sm:p-10 text-center space-y-3">
+                <div className="size-12 rounded-xl bg-primary/10 text-primary mx-auto flex items-center justify-center">
+                  <Radar className="size-6" />
                 </div>
-              )}
-            </CardContent>
-          </Card>
-        )}
-      </div>
-    );
-  }
+                <h3 className="text-base font-semibold text-foreground">
+                  Сектор поиска ещё не рассчитан
+                </h3>
+                <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+                  Заполните параметры слева или подтяните координаты из активной группы, чтобы построить поисковый полигон и нанести его на топографическую карту.
+                </p>
+              </CardContent>
+            </Card>
+          )}
 
-    
+          {result && (
+            <Card className="bg-card border-primary/40 shadow-md overflow-hidden">
+              <CardHeader className="p-5 pb-3 bg-primary/10 border-b border-primary/20">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <CardTitle className="flex items-center gap-2 text-base sm:text-lg text-foreground">
+                    <CheckCircle2 className="size-5 text-primary shrink-0" />
+                    Рекомендованные сектора поиска
+                  </CardTitle>
+                  <Badge
+                    variant="outline"
+                    className="font-mono text-xs bg-background/80 border-primary/30 text-primary"
+                  >
+                    Уверенность: {result.confidenceLevel}
+                  </Badge>
+                </div>
+              </CardHeader>
+
+              <CardContent className="p-5 space-y-5">
+                <div className="space-y-1.5">
+                  <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    Оценка приоритетных зон
+                  </h4>
+                  <p className="text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                    {result.suggestedSearchAreas}
+                  </p>
+                </div>
+
+                {result.searchAreaPolygon && result.searchAreaPolygon.length > 0 && (
+                  <div className="pt-1">
+                    <Button
+                      onClick={handleShowOnMap}
+                      size="lg"
+                      className="w-full h-11 font-semibold gap-2"
+                    >
+                      <Map className="size-4" />
+                      Показать сектор на карте ({result.searchAreaPolygon.length} вершин)
+                    </Button>
+                  </div>
+                )}
+
+                {/* Explicit Disclaimer (FR-019) */}
+                <div className="p-3.5 rounded-lg border border-amber-500/35 bg-amber-500/10 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <div>
+                    <span className="font-bold">Отказ от ответственности (FR-019): </span>
+                    Результаты расчёта секторов сформированы алгоритмом ИИ как вспомогательная оценка. Окончательное решение о границах развёртывания поисково-спасательных подразделений принимает руководитель спасательной операции (РСО / МЧС).
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

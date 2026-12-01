@@ -77,9 +77,9 @@ export async function POST(req: NextRequest) {
       }
 
       // Authorization: Only rescuer, admin, or the original reporter can resolve an emergency
-      const isReporter = auth.user.uid === existing.senderId;
+      const isReporter = auth.user.isAuthenticated && auth.user.uid === existing.senderId;
       const isRescuer = auth.user.role === 'rescuer' || auth.user.role === 'admin';
-      if (!isReporter && !isRescuer && auth.user.uid !== 'anonymous-hiker') {
+      if (!isReporter && !isRescuer) {
         return NextResponse.json(
           { success: false, error: 'Недостаточно прав для отмены сигнала SOS', code: 'FORBIDDEN' },
           { status: 403 }

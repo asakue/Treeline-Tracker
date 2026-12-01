@@ -67,7 +67,9 @@ export async function PUT(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 90, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
+  const auth = authenticateRequest(req, {
+    requiredRole: ['guide', 'rescuer', 'admin'],
+  });
   if (!auth.authenticated && auth.response) return auth.response;
 
   try {
@@ -88,7 +90,9 @@ export async function DELETE(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 60, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
+  const auth = authenticateRequest(req, {
+    requiredRole: ['guide', 'rescuer', 'admin'],
+  });
   if (!auth.authenticated && auth.response) return auth.response;
 
   try {

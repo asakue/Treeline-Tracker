@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar';
 import { Button } from '@/shared/ui/button';
 import { Input } from '@/shared/ui/input';
-import { Send, Phone, ArrowLeft, AlertTriangle } from 'lucide-react';
+import { Send, Phone, ArrowLeft, AlertTriangle, ShieldAlert } from 'lucide-react';
 import { ScrollArea } from '@/shared/ui/scroll-area';
 import { cn } from '@/shared/lib/utils';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/shared/ui/card';
@@ -20,13 +20,20 @@ interface EmergencyMessage {
   isSender: boolean;
 }
 
+const QUICK_EMERGENCY_PRESETS = [
+  'Нужна срочная эвакуация',
+  'Травма участника в группе',
+  'Потеряна видимость / непогода',
+  'Укрылись на точке, ждём помощи',
+];
+
 const initialMessages: EmergencyMessage[] = [
   {
     id: '1',
-    name: 'Система Treeline SOS',
+    name: 'Диспетчер Treeline SOS',
     avatar: '',
-    text: 'Экстренный канал связи открыт. Сообщения транслируются спасателям и участникам группы по mesh-сети и интернет-шлюзу. В критической ситуации незамедлительно вызывайте 112.',
-    time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
+    text: 'Приоритетный аварийный канал открыт. Сообщения ретранслируются спасателям и участникам группы через Mesh и веб-шлюз. При угрозе жизни немедленно вызывайте 112.',
+    time: '00:00',
     isSender: false,
   },
 ];
@@ -37,50 +44,67 @@ type EmergencyChatProps = {
 
 export default function EmergencyChat({ onBack }: EmergencyChatProps) {
   const { toast } = useToast();
-  const [messagesList, setMessagesList] = useState<EmergencyMessage[]>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = sessionStorage.getItem('emergency_chat_messages');
-        if (saved) return JSON.parse(saved);
-      } catch {
-        // fallback
-      }
-    }
-    return initialMessages;
-  });
+  const [messagesList, setMessagesList] = useState<EmergencyMessage[]>(initialMessages);
   const [inputText, setInputText] = useState('');
+  const [isSending, setIsSending] = useState(false);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
+  const hydratedRef = useRef(false);
 
   useEffect(() => {
+    try {
+      const saved = sessionStorage.getItem('emergency_chat_messages');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessagesList(parsed);
+        }
+      } else {
+        const nowStr = new Date().toLocaleTimeString('ru-RU', {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setMessagesList((prev) =>
+          prev.map((m, idx) => (idx === 0 && m.time === '00:00' ? { ...m, time: nowStr } : m))
+        );
+      }
+    } catch {
+      // ignore
+    } finally {
+      hydratedRef.current = true;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!hydratedRef.current) return;
     if (typeof window !== 'undefined') {
       try {
         sessionStorage.setItem('emergency_chat_messages', JSON.stringify(messagesList));
       } catch {
-        // ignore
+        // ignore quota errors
       }
     }
   }, [messagesList]);
 
-  const scrollToBottom = () => {
-    if (scrollAreaRef.current) {
-      scrollAreaRef.current.scrollTo({
-        top: scrollAreaRef.current.scrollHeight,
-        behavior: 'smooth',
-      });
-    }
-  };
-
   useEffect(() => {
-    const timer = setTimeout(scrollToBottom, 100);
+    const timer = setTimeout(() => {
+      if (scrollAreaRef.current) {
+        scrollAreaRef.current.scrollTo({
+          top: scrollAreaRef.current.scrollHeight,
+          behavior: 'smooth',
+        });
+      }
+    }, 80);
     return () => clearTimeout(timer);
   }, [messagesList.length]);
 
-  const handleSendMessage = async () => {
-    const text = inputText.trim();
-    if (!text) return;
+  const sendEmergencyText = async (rawText: string) => {
+    const text = rawText.trim();
+    if (!text || isSending) return;
+    setIsSending(true);
 
     let senderName = 'Вы';
     let senderId = 'user-emergency';
+    let senderAvatar = '';
     try {
       const stored = localStorage.getItem('treeline_user_profile');
       if (stored) {
@@ -88,12 +112,15 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
         senderName = parsed.displayName || senderName;
         senderId = parsed.userId || parsed.id || senderId;
       }
-    } catch {}
+      senderAvatar = localStorage.getItem('treeline_user_avatar') || '';
+    } catch {
+      // fallback
+    }
 
     const userMsg: EmergencyMessage = {
-      id: `em-${Date.now()}`,
+      id: `em-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       name: senderName,
-      avatar: 'https://picsum.photos/seed/user/40/40',
+      avatar: senderAvatar,
       text,
       time: new Date().toLocaleTimeString('ru-RU', {
         hour: '2-digit',
@@ -125,13 +152,14 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
         title: 'Экстренное сообщение передано',
         description: 'Сигнал транслирован по каналам Treeline (Mesh/Web).',
       });
-    } catch (err) {
-      console.warn('Transport manager SOS message dispatch error:', err);
+    } catch {
       toast({
         title: 'Ошибка отправки',
         description: 'Не удалось передать сообщение в сеть. Попробуйте набрать 112.',
         variant: 'destructive',
       });
+    } finally {
+      setIsSending(false);
     }
   };
 
@@ -146,40 +174,49 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
   };
 
   return (
-    <div className="flex flex-col h-full p-2 sm:p-4 md:p-6">
-      <Card className="flex flex-col h-full bg-destructive/10 border-destructive shadow-sm">
-        <CardHeader className="p-3 sm:p-6 pb-2 sm:pb-3">
+    <div className="flex flex-col h-full p-3 sm:p-4 md:p-6 max-w-4xl mx-auto w-full">
+      <Card className="flex flex-col flex-1 bg-card border-destructive/45 shadow-md overflow-hidden">
+        <CardHeader className="p-4 border-b border-destructive/25 bg-destructive/10 space-y-2.5">
           <div className="flex items-center justify-between gap-2">
             <Button
               variant="ghost"
               size="icon"
               onClick={onBack}
-              className="text-destructive-foreground hover:bg-destructive/20 hover:text-destructive-foreground shrink-0 size-8 sm:size-9"
+              className="text-foreground hover:bg-destructive/15 shrink-0 size-9"
+              aria-label="Назад к SOS-панели"
             >
-              <ArrowLeft className="size-4 sm:size-5" />
+              <ArrowLeft className="size-4" />
             </Button>
             <div className="text-center min-w-0">
-              <CardTitle className="text-destructive-foreground text-base sm:text-lg truncate">Экстренный чат</CardTitle>
-              <CardDescription className="text-destructive-foreground/80 text-[11px] sm:text-xs truncate">Канал экстренной связи Treeline</CardDescription>
+              <CardTitle className="text-foreground text-base sm:text-lg truncate flex items-center justify-center gap-1.5">
+                <ShieldAlert className="size-4 text-destructive shrink-0" />
+                Экстренный канал SOS
+              </CardTitle>
+              <CardDescription className="text-muted-foreground text-xs truncate">
+                Приоритетная ретрансляция Mesh / Web
+              </CardDescription>
             </div>
             <Button
-              variant="outline"
+              variant="destructive"
               size="sm"
               onClick={handleCall}
-              className="bg-transparent border-destructive-foreground/50 text-destructive-foreground hover:bg-destructive/20 h-8 sm:h-9 text-xs sm:text-sm px-2.5 sm:px-3 shrink-0"
+              className="h-9 text-xs sm:text-sm px-3 shrink-0 font-bold gap-1.5"
             >
-              <Phone className="mr-1.5 size-3.5 sm:size-4" />
+              <Phone className="size-3.5" />
               112
             </Button>
           </div>
-          <div className="mt-2 flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-destructive/20 text-destructive-foreground text-[11px]">
-            <AlertTriangle className="size-3.5 shrink-0" />
-            <span>Экстренный mesh-канал связи. Для прямого вызова государственных служб спасения нажмите «112».</span>
+          <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-background/80 border border-destructive/25 text-xs text-muted-foreground">
+            <AlertTriangle className="size-3.5 text-destructive shrink-0" />
+            <span>
+              Для прямой связи с государственными службами спасения используйте кнопку «112».
+            </span>
           </div>
         </CardHeader>
-        <CardContent className="flex flex-col flex-1 gap-3 p-3 sm:p-6 pt-0 sm:pt-0 overflow-hidden">
-          <ScrollArea className="flex-1 -mr-4 pr-4" viewportRef={scrollAreaRef}>
-            <div className="space-y-4 pr-4">
+
+        <CardContent className="flex flex-col flex-1 gap-3 p-4 overflow-hidden">
+          <ScrollArea className="flex-1 -mr-3 pr-3" viewportRef={scrollAreaRef}>
+            <div className="space-y-3.5 pr-2">
               {messagesList.map((message) => (
                 <div
                   key={message.id}
@@ -189,22 +226,21 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
                   )}
                 >
                   {!message.isSender && (
-                    <Avatar className="size-8 shrink-0">
-                      <AvatarImage
-                        src={message.avatar}
-                        alt={message.name}
-                        width={40}
-                        height={40}
-                      />
-                      <AvatarFallback>{message.name.charAt(0)}</AvatarFallback>
+                    <Avatar className="size-8 shrink-0 border border-destructive/30">
+                      {message.avatar ? (
+                        <AvatarImage src={message.avatar} alt={message.name} />
+                      ) : null}
+                      <AvatarFallback className="bg-destructive/15 text-destructive text-xs font-bold">
+                        SOS
+                      </AvatarFallback>
                     </Avatar>
                   )}
                   <div
                     className={cn(
-                      'max-w-[75%] rounded-xl p-3',
+                      'max-w-[80%] rounded-xl px-3.5 py-2.5 text-sm',
                       message.isSender
-                        ? 'bg-primary text-primary-foreground rounded-br-none'
-                        : 'bg-card/80 text-card-foreground rounded-bl-none shadow-sm'
+                        ? 'bg-destructive text-destructive-foreground rounded-br-sm'
+                        : 'bg-muted text-foreground rounded-bl-sm border border-border/60'
                     )}
                   >
                     {!message.isSender && (
@@ -212,13 +248,13 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
                         {message.name}
                       </p>
                     )}
-                    <p className="text-sm break-words">{message.text}</p>
+                    <p className="break-words leading-relaxed">{message.text}</p>
                     <p
                       className={cn(
-                        'text-xs mt-1 text-right',
+                        'text-[11px] mt-1 text-right font-mono tabular-nums',
                         message.isSender
-                          ? 'text-primary-foreground/70'
-                          : 'text-muted-foreground/70'
+                          ? 'text-destructive-foreground/75'
+                          : 'text-muted-foreground'
                       )}
                     >
                       {message.time}
@@ -229,26 +265,41 @@ export default function EmergencyChat({ onBack }: EmergencyChatProps) {
             </div>
           </ScrollArea>
 
-          <div className="mt-auto flex gap-2 pt-2 border-t border-destructive/20">
+          {/* Quick Emergency Preset Buttons */}
+          <div className="flex flex-wrap gap-1.5 pt-2 border-t border-border/60">
+            {QUICK_EMERGENCY_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                disabled={isSending}
+                onClick={() => sendEmergencyText(preset)}
+                className="text-[11px] px-2.5 py-1 rounded-md border border-destructive/30 bg-destructive/5 text-foreground hover:bg-destructive/15 transition-colors disabled:opacity-50"
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex gap-2">
             <Input
-              placeholder="Напишите сообщение диспетчеру..."
-              className="bg-card/80 placeholder:text-muted-foreground focus:bg-card"
+              placeholder="Опишите ситуацию и состояние группы..."
+              className="bg-background"
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
-                  handleSendMessage();
+                  sendEmergencyText(inputText);
                 }
               }}
             />
             <Button
-              variant="default"
+              variant="destructive"
               size="icon"
               className="shrink-0"
-              onClick={handleSendMessage}
-              disabled={!inputText.trim()}
+              onClick={() => sendEmergencyText(inputText)}
+              disabled={!inputText.trim() || isSending}
             >
-              <Send />
+              <Send className="size-4" />
               <span className="sr-only">Отправить</span>
             </Button>
           </div>

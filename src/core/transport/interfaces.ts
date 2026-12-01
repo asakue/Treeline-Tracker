@@ -9,7 +9,7 @@ export type PacketPriority = 'NORMAL' | 'HIGH' | 'EMERGENCY_SOS';
 
 export interface TransportPacket {
   id: string; // Unique packet UUID
-  type: 'LOCATION_UPDATE' | 'SOS_ALERT' | 'CHAT_MESSAGE' | 'GROUP_SYNC' | 'ROUTE_SYNC';
+  type: 'LOCATION_UPDATE' | 'SOS_ALERT' | 'CHAT_MESSAGE' | 'GROUP_SYNC' | 'ROUTE_SYNC' | 'PHOTO_UPLOAD';
   timestamp: number;
   priority: PacketPriority;
   securePacket?: SecurePacket;

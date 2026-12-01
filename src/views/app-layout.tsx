@@ -1,8 +1,10 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import React from 'react';
+import React, { useEffect, useState } from 'react';
+import { ArrowLeft, WifiOff } from 'lucide-react';
 import { SidebarProvider } from '@/shared/ui/sidebar';
+import { Button } from '@/shared/ui/button';
 import { useIsMobile } from '@/shared/hooks/use-mobile';
 import DesktopSidebar from '@/views/desktop-sidebar';
 import MobileBottomNav from '@/views/mobile-bottom-nav';
@@ -11,7 +13,6 @@ import ViewLoader from '@/shared/ui/view-loader';
 import ViewErrorBoundary from '@/shared/ui/view-error-boundary';
 import { getViewDefinition } from '@/shared/lib/view-registry';
 
-// Direct imports for reliable bundling without missing chunk errors
 import LocationTracker from '@/views/location-tracker';
 import GroupChat from '@/views/group-chat';
 import WeatherForecast from '@/views/weather-forecast';
@@ -24,21 +25,37 @@ import AboutUs from '@/views/about-us';
 import AboutApp from '@/views/about-app';
 import ExpeditionStatusBar from '@/features/expedition/ui/expedition-status-bar';
 
-// Leaflet map components require dynamic import with ssr: false due to browser-only window/DOM APIs
 const MapView = dynamic(() => import('@/views/map-view'), {
   ssr: false,
   loading: () => <ViewLoader />,
 });
 
-const MapRouteDrawer = dynamic(() => import('@/features/route-drawing/ui/map-route-drawer'), {
-  ssr: false,
-  loading: () => <ViewLoader />,
-});
+const MapRouteDrawer = dynamic(
+  () => import('@/features/route-drawing/ui/map-route-drawer'),
+  {
+    ssr: false,
+    loading: () => <ViewLoader />,
+  }
+);
 
 export default function AppLayout() {
-  const { activeView, setView, viewProps, groupsHook } = useAppContext();
+  const { activeView, setView, viewProps } = useAppContext();
   const isMobile = useIsMobile();
   const activeDef = getViewDefinition(activeView);
+  const [isBrowserOffline, setIsBrowserOffline] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    setIsBrowserOffline(!navigator.onLine);
+    const handleOnline = () => setIsBrowserOffline(false);
+    const handleOffline = () => setIsBrowserOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const renderViewContent = () => {
     switch (activeView) {
@@ -66,19 +83,25 @@ export default function AppLayout() {
   };
 
   const renderMainContent = () => {
-    // Fullscreen route drawing mode
     if (activeView === 'map' && viewProps?.drawingMode) {
       return (
-        <ViewErrorBoundary viewName="Редактор маршрута" onGoToMap={() => setView('map')}>
+        <ViewErrorBoundary
+          viewName="Редактор маршрута"
+          resetKey={`${activeView}-drawing`}
+          onGoToMap={() => setView('map')}
+        >
           <MapRouteDrawer />
         </ViewErrorBoundary>
       );
     }
 
-    // Fullscreen group chat
     if (activeView === 'chat') {
       return (
-        <ViewErrorBoundary viewName={activeDef.label} onGoToMap={() => setView('map')}>
+        <ViewErrorBoundary
+          viewName={activeDef.label}
+          resetKey={activeView}
+          onGoToMap={() => setView('map')}
+        >
           <GroupChat />
         </ViewErrorBoundary>
       );
@@ -86,29 +109,57 @@ export default function AppLayout() {
 
     const currentViewContent = renderViewContent();
 
-    // Default to map view if no overlay view is active
     if (!currentViewContent) {
       return (
         <div className="absolute inset-0">
-          <ViewErrorBoundary viewName="Интерактивная карта" onGoToMap={() => setView('map')}>
+          <ViewErrorBoundary
+            viewName="Интерактивная карта"
+            resetKey={activeView}
+            onGoToMap={() => setView('map')}
+          >
             <MapView {...viewProps} />
           </ViewErrorBoundary>
         </div>
       );
     }
 
-    // Render interactive map in background with view content overlaid in glassmorphic container
     return (
       <>
         <div className="absolute inset-0 z-0">
-          <ViewErrorBoundary viewName="Интерактивная карта" onGoToMap={() => setView('map')}>
+          <ViewErrorBoundary
+            viewName="Интерактивная карта"
+            resetKey={activeView}
+            onGoToMap={() => setView('map')}
+          >
             <MapView {...viewProps} />
           </ViewErrorBoundary>
         </div>
-        <div className="absolute inset-0 z-10 bg-background/80 backdrop-blur-sm overflow-y-auto pb-16 md:pb-0 animate-fade-in">
+        <div className="absolute inset-0 z-10 bg-background overflow-y-auto pb-20 md:pb-6 animate-fade-in">
+          <div className="sticky top-0 z-20 flex items-center justify-between px-4 sm:px-6 py-2 bg-background/95 backdrop-blur-md border-b border-border/70">
+            <div className="flex items-center gap-2 min-w-0">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setView('map')}
+                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground gap-1.5"
+              >
+                <ArrowLeft className="size-3.5" />
+                <span>Карта</span>
+              </Button>
+              <span className="text-border">/</span>
+              <span className="text-xs font-semibold text-foreground truncate">
+                {activeDef.label}
+              </span>
+            </div>
+            <span className="hidden sm:inline text-[11px] text-muted-foreground truncate max-w-md">
+              {activeDef.tooltip}
+            </span>
+          </div>
+
           <ViewErrorBoundary
             key={activeView}
             viewName={activeDef.label}
+            resetKey={activeView}
             onGoToMap={() => setView('map')}
           >
             {currentViewContent}
@@ -124,6 +175,17 @@ export default function AppLayout() {
         {!isMobile && <DesktopSidebar />}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
           <ExpeditionStatusBar />
+          {isBrowserOffline && (
+            <div
+              role="status"
+              className="bg-amber-500/15 border-b border-amber-500/30 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-center gap-2 shrink-0"
+            >
+              <WifiOff className="size-3.5 shrink-0" />
+              <span className="font-medium">
+                Автономный режим: данные сохраняются локально и синхронизируются при появлении сети.
+              </span>
+            </div>
+          )}
           <main className="flex-1 relative overflow-y-auto min-h-0" role="main">
             <React.Suspense fallback={<ViewLoader />}>
               {renderMainContent()}

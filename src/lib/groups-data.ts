@@ -25,7 +25,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker1',
     name: 'Алексей',
-    avatar: 'https://picsum.photos/seed/hiker1/40/40',
+    avatar: '',
     status: 'На тропе',
     battery: 82,
     coords: '43.3550° с.ш., 42.4392° в.д.',
@@ -34,7 +34,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker2',
     name: 'Мария',
-    avatar: 'https://picsum.photos/seed/hiker2/40/40',
+    avatar: '',
     status: 'На тропе',
     battery: 91,
     coords: '43.3540° с.ш., 42.4382° в.д.',
@@ -43,7 +43,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'user',
     name: 'Вы',
-    avatar: 'https://picsum.photos/seed/user/40/40',
+    avatar: '',
     status: 'На тропе',
     battery: 95,
     coords: '43.3530° с.ш., 42.4372° в.д.',
@@ -52,7 +52,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker3',
     name: 'Сергей',
-    avatar: 'https://picsum.photos/seed/hiker3/40/40',
+    avatar: '',
     status: 'В лагере',
     battery: 65,
     coords: '44.0725° с.ш., 40.0036° в.д.',
@@ -61,7 +61,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker5',
     name: 'Ольга',
-    avatar: 'https://picsum.photos/seed/hiker5/40/40',
+    avatar: '',
     status: 'В лагере',
     battery: 78,
     coords: '44.0715° с.ш., 40.0026° в.д.',
@@ -70,7 +70,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker6',
     name: 'Виктор',
-    avatar: 'https://picsum.photos/seed/hiker6/40/40',
+    avatar: '',
     status: 'На воде',
     battery: 88,
     coords: '44.2951° с.ш., 40.1685° в.д.',
@@ -79,7 +79,7 @@ export const availableHikers: Hiker[] = [
   {
     id: 'hiker7',
     name: 'Елена',
-    avatar: 'https://picsum.photos/seed/hiker7/40/40',
+    avatar: '',
     status: 'На воде',
     battery: 92,
     coords: '44.2941° с.ш., 40.1675° в.д.',
@@ -126,7 +126,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g1m1',
         name: 'Алексей',
-        avatar: 'https://picsum.photos/seed/hiker1/40/40',
+        avatar: '',
         text: 'Вышел на 4200. Погода ухудшается, видимость 50 метров. Продолжаю подъем по навигатору.',
         time: '10:42',
         isSender: false,
@@ -134,7 +134,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g1m2',
         name: 'Вы',
-        avatar: 'https://picsum.photos/seed/user/40/40',
+        avatar: '',
         text: 'Принял. Двигаюсь за тобой, отставание ~200 метров. Будь осторожен на леднике.',
         time: '10:44',
         isSender: true,
@@ -142,7 +142,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g1m3',
         name: 'Мария',
-        avatar: 'https://picsum.photos/seed/hiker2/40/40',
+        avatar: '',
         text: 'Замыкаю группу. Вижу вас обоих. При необходимости готова оказать помощь.',
         time: '10:45',
         isSender: false,
@@ -154,7 +154,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g2m1',
         name: 'Сергей',
-        avatar: 'https://picsum.photos/seed/hiker3/40/40',
+        avatar: '',
         text: 'Разбил лагерь в точке [44.0725, 40.0036]. Начинаю готовить ужин.',
         time: '18:30',
         isSender: false,
@@ -162,7 +162,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g2m2',
         name: 'Ольга',
-        avatar: 'https://picsum.photos/seed/hiker5/40/40',
+        avatar: '',
         text: 'Подхожу. Собрала дрова, буду через 10 минут.',
         time: '18:35',
         isSender: false,
@@ -174,7 +174,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g3m1',
         name: 'Виктор',
-        avatar: 'https://picsum.photos/seed/hiker6/40/40',
+        avatar: '',
         text: 'Проходим порог "Пронеси, Господи!". Идем по левому краю.',
         time: '14:10',
         isSender: false,
@@ -182,7 +182,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
       {
         id: 'g3m2',
         name: 'Вы',
-        avatar: 'https://picsum.photos/seed/user/40/40',
+        avatar: '',
         text: 'Принял, держусь правее для страховки. Как пройдете, дайте знать.',
         time: '14:11',
         isSender: true,
@@ -190,7 +190,7 @@ export const groupChats: Record<string, { messages: any[] }> = {
        {
         id: 'g3m3',
         name: 'Елена',
-        avatar: 'https://picsum.photos/seed/hiker7/40/40',
+        avatar: '',
         text: 'Порог пройден успешно. Повреждений нет. Продолжаем движение.',
         time: '14:15',
         isSender: false,

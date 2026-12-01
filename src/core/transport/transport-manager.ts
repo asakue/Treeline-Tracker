@@ -1,10 +1,10 @@
 /**
  * @fileoverview TransportManager Orchestrator
  * Conforms to FR-010: Transparent channel selection (Internet -> MeshCore -> OfflineQueue)
- * and FR-014: Automatic queue flushing on reconnection
+ * and FR-014: Automatic queue flushing on reconnection with bounded backoff retry.
  */
 
-import { ITransport, TransportPacket, TransportStatus } from './interfaces';
+import { TransportPacket, TransportStatus } from './interfaces';
 import { InternetTransport } from './internet-transport';
 import { MockMeshCoreTransport } from './meshcore-transport';
 import { OfflineQueue } from './offline-queue';
@@ -15,6 +15,9 @@ import { IdentityManager } from '@/core/security/identity-manager';
 
 type StatusListener = (status: TransportStatus) => void;
 
+const RETRY_BASE_DELAY_MS = 2500;
+const RETRY_MAX_DELAY_MS = 30000;
+
 class TransportManagerService {
   private internetTransport = new InternetTransport();
   private meshCoreTransport = new MockMeshCoreTransport();
@@ -24,21 +27,63 @@ class TransportManagerService {
   private totalPacketsDropped = 0;
   private lastTransmissionTimestamp?: number;
   private isFlushing = false;
+  private pendingReflush = false;
+  private retryAttempt = 0;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners: Set<StatusListener> = new Set();
 
   constructor() {
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => this.handleNetworkChange());
       window.addEventListener('offline', () => this.handleNetworkChange());
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') {
+            this.handleNetworkChange();
+          }
+        });
+      }
     }
     ChaosSimulator.subscribe(() => this.handleNetworkChange());
   }
 
+  private clearRetryTimer() {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+  }
+
+  private scheduleRetryFlush() {
+    if (typeof window === 'undefined') return;
+    if (this.retryTimer || this.offlineQueue.count() === 0) return;
+    if (!ChaosSimulator.isInternetAvailable() && !ChaosSimulator.isMeshAvailable()) return;
+
+    const delay = Math.min(
+      RETRY_BASE_DELAY_MS * Math.pow(2, this.retryAttempt),
+      RETRY_MAX_DELAY_MS
+    );
+    this.retryAttempt = Math.min(this.retryAttempt + 1, 5);
+
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null;
+      if (
+        this.offlineQueue.count() > 0 &&
+        (ChaosSimulator.isInternetAvailable() || ChaosSimulator.isMeshAvailable())
+      ) {
+        this.flushQueue();
+      }
+    }, delay);
+  }
+
   private handleNetworkChange() {
     this.notifyStatus();
-    // If internet or mesh became available, flush offline queue
     if (ChaosSimulator.isInternetAvailable() || ChaosSimulator.isMeshAvailable()) {
+      this.retryAttempt = 0;
+      this.clearRetryTimer();
       this.flushQueue();
+    } else {
+      this.clearRetryTimer();
     }
   }
 
@@ -110,7 +155,6 @@ class TransportManagerService {
         this.notifyStatus();
         return { delivered: true, channel: 'INTERNET' };
       }
-      // If internet send failed, fall through to Mesh
       AuditLogger.log(
         'TRANSPORT',
         `[ОТКАЗОУСТОЙЧИВОСТЬ] Интернет-канал дал сбой (${result.error || 'таймаут'}), переключение на MeshCore`
@@ -136,6 +180,10 @@ class TransportManagerService {
     const enqueued = this.offlineQueue.enqueue(fullPacket);
     if (!enqueued) {
       this.totalPacketsDropped++;
+    } else if (this.isFlushing) {
+      this.pendingReflush = true;
+    } else {
+      this.scheduleRetryFlush();
     }
     this.notifyStatus();
     return { delivered: false, channel: 'OFFLINE_QUEUE' };
@@ -145,16 +193,25 @@ class TransportManagerService {
 
   public async flushQueue(): Promise<number> {
     if (this.currentFlushPromise) {
+      this.pendingReflush = true;
       return this.currentFlushPromise;
     }
 
     const pending = this.offlineQueue.getPendingPackets();
-    if (pending.length === 0) return 0;
+    if (pending.length === 0) {
+      this.retryAttempt = 0;
+      this.clearRetryTimer();
+      return 0;
+    }
 
     this.isFlushing = true;
+    this.pendingReflush = false;
+    this.clearRetryTimer();
 
     this.currentFlushPromise = (async () => {
       let flushedCount = 0;
+      let hadChannelFailure = false;
+
       try {
         AuditLogger.log(
           'TRANSPORT',
@@ -179,14 +236,19 @@ class TransportManagerService {
             this.totalPacketsSent++;
             flushedCount++;
           } else {
-            // Stop flushing if all channels failed
+            this.offlineQueue.recordFailure(packet.id);
+            hadChannelFailure = true;
+            // Stop flushing if all active channels failed
             break;
           }
         }
       } finally {
         this.isFlushing = false;
         this.currentFlushPromise = null;
-        this.lastTransmissionTimestamp = Date.now();
+        if (flushedCount > 0) {
+          this.lastTransmissionTimestamp = Date.now();
+          this.retryAttempt = 0;
+        }
         this.notifyStatus();
       }
 
@@ -195,6 +257,18 @@ class TransportManagerService {
           'TRANSPORT',
           `[ОФФЛАЙН-СИНХРОНИЗАЦИЯ] Успешно синхронизировано ${flushedCount} пакетов из очереди. Остаток: ${this.offlineQueue.count()}`
         );
+      }
+
+      // If new packets arrived during flush and channels are healthy, flush again immediately
+      if (this.pendingReflush && !hadChannelFailure && this.offlineQueue.count() > 0) {
+        this.pendingReflush = false;
+        const additional = await this.flushQueue();
+        return flushedCount + additional;
+      }
+
+      // If packets remain after a transient channel failure while online, schedule bounded backoff retry
+      if (hadChannelFailure && this.offlineQueue.count() > 0) {
+        this.scheduleRetryFlush();
       }
 
       return flushedCount;
@@ -207,7 +281,13 @@ class TransportManagerService {
     return this.offlineQueue.count();
   }
 
+  public getPendingPackets(): TransportPacket[] {
+    return this.offlineQueue.getPendingPackets();
+  }
+
   public clearQueue() {
+    this.clearRetryTimer();
+    this.retryAttempt = 0;
     this.offlineQueue.clear();
     this.notifyStatus();
   }
@@ -224,7 +304,7 @@ class TransportManagerService {
       try {
         l(status);
       } catch {
-        // ignore
+        // ignore listener errors so one broken subscriber never breaks transport
       }
     });
   }

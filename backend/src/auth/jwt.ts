@@ -61,7 +61,15 @@ export class TokenService {
   private readonly refreshExpiryDays = 30;
 
   constructor(private tokenRepo: ITokenRepository, jwtSecret?: string) {
-    this.jwtSecret = jwtSecret || process.env.JWT_SECRET || 'dev_secret_treeline_mesh_key_32bytes!';
+    const resolvedSecret = jwtSecret || process.env.JWT_SECRET;
+    if (!resolvedSecret) {
+      if (process.env.NODE_ENV === 'production') {
+        throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+      }
+      this.jwtSecret = 'dev_secret_treeline_mesh_key_32bytes!';
+    } else {
+      this.jwtSecret = resolvedSecret;
+    }
   }
 
   /**

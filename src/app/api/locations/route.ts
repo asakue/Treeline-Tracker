@@ -47,13 +47,12 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: true, data: filtered });
     }
 
-    // Default: return user's own location or permitted locations
+    // Default: return only the caller's own location (never leak other hikers' locations)
     if (allLocations[auth.user.uid]) {
       filtered[auth.user.uid] = allLocations[auth.user.uid];
-      return NextResponse.json({ success: true, data: filtered });
     }
 
-    return NextResponse.json({ success: true, data: allLocations });
+    return NextResponse.json({ success: true, data: filtered });
   } catch (error) {
     return handleApiError(error, 500);
   }
@@ -98,13 +97,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // GPS spoofing prevention: regular users cannot emit coordinates under someone else's ID
+    // GPS spoofing prevention: non-privileged users can only emit coordinates under their own UID
     if (
-      payload.hikerId &&
-      payload.hikerId !== auth.user.uid &&
-      auth.user.uid !== 'anonymous-hiker' &&
       auth.user.role !== 'admin' &&
-      auth.user.role !== 'rescuer'
+      auth.user.role !== 'rescuer' &&
+      auth.user.role !== 'guide'
     ) {
       payload.hikerId = auth.user.uid;
     }

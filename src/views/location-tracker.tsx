@@ -1,18 +1,44 @@
 'use client';
 
-import { useState, useEffect } from "react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
-import { Avatar, AvatarFallback, AvatarImage } from "@/shared/ui/avatar";
-import { Badge } from "@/shared/ui/badge";
-import { MapPin, History, Plus, Waypoints, Mountain, Download, Battery, Users, ChevronRight, Tent, Waves, Pencil, Trash2, ShieldCheck, Lock, Eye, EyeOff, KeyRound, Calendar, BarChart3, Phone } from "lucide-react";
-import { Button } from "@/shared/ui/button";
+import { useState, useEffect, useMemo } from 'react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar';
+import { Badge } from '@/shared/ui/badge';
+import {
+  MapPin,
+  History,
+  Plus,
+  Waypoints,
+  Mountain,
+  Download,
+  Battery,
+  BatteryLow,
+  Users,
+  ChevronRight,
+  Tent,
+  Waves,
+  Pencil,
+  Trash2,
+  ShieldCheck,
+  Eye,
+  EyeOff,
+  Calendar,
+  BarChart3,
+  Phone,
+  Radio,
+  CheckCircle2,
+  Loader2,
+  Navigation,
+} from 'lucide-react';
+import { Button } from '@/shared/ui/button';
+import { Progress } from '@/shared/ui/progress';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@/shared/ui/select";
+} from '@/shared/ui/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,39 +48,49 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from "@/shared/ui/alert-dialog";
-import { cn } from "@/shared/lib/utils";
-import { useAppContext } from "@/entities/app";
-import { Separator } from "@/shared/ui/separator";
-import { useGroups } from "@/entities/group";
-import { useRoutes } from "@/entities/route";
-import CreateGroupForm from "@/features/group-management/ui/create-group-form";
-import type { Group } from "@/entities/group";
-import { useToast } from "@/shared/hooks/use-toast";
-import { downloadAreaMapTiles, getOfflineMapMetadata } from "@/shared/lib/offline-map-cache";
+} from '@/shared/ui/alert-dialog';
+import { cn } from '@/shared/lib/utils';
+import { useAppContext } from '@/entities/app';
+import CreateGroupForm from '@/features/group-management/ui/create-group-form';
+import type { Group } from '@/entities/group';
+import { useToast } from '@/shared/hooks/use-toast';
+import {
+  downloadAreaMapTiles,
+  getOfflineMapMetadata,
+} from '@/shared/lib/offline-map-cache';
 
-const difficultyStyles = {
-  'Легко': 'bg-green-500/10 text-green-400 border-green-500/20',
-  'Средне': 'bg-amber-500/10 text-amber-400 border-amber-500/20',
-  'Сложно': 'bg-orange-500/10 text-orange-400 border-orange-500/20',
-  'Очень сложно': 'bg-red-500/10 text-red-400 border-red-500/20',
+const difficultyStyles: Record<string, string> = {
+  'Легко': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
+  'Средне': 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/25',
+  'Сложно': 'bg-orange-500/15 text-orange-700 dark:text-orange-300 border-orange-500/25',
+  'Очень сложно': 'bg-destructive/15 text-destructive border-destructive/25',
 };
 
-const statusInfo: { [key: string]: { icon: React.ElementType, className: string } } = {
-    'На тропе': { icon: Mountain, className: 'bg-primary/20 text-primary border-primary/30' },
-    'На воде': { icon: Waves, className: 'bg-blue-500/10 text-blue-400 border-blue-500/20' },
-    'В лагере': { icon: Tent, className: 'bg-secondary text-secondary-foreground border-border' },
+const statusInfo: Record<string, { icon: React.ElementType; className: string; dot: string }> = {
+  'На тропе': {
+    icon: Mountain,
+    className: 'bg-primary/15 text-primary border-primary/25',
+    dot: 'bg-primary',
+  },
+  'На воде': {
+    icon: Waves,
+    className: 'bg-sky-500/15 text-sky-600 dark:text-sky-400 border-sky-500/25',
+    dot: 'bg-sky-500',
+  },
+  'В лагере': {
+    icon: Tent,
+    className: 'bg-muted text-muted-foreground border-border',
+    dot: 'bg-muted-foreground',
+  },
 };
 
 const parseCoords = (coords?: string): [number, number] | null => {
-  if (!coords) {
-    return null;
-  }
+  if (!coords) return null;
   const matches = coords.match(/[-+]?\d*\.?\d+/g);
   if (matches && matches.length >= 2) {
     const lat = parseFloat(matches[0]);
     const lon = parseFloat(matches[1]);
-    if (!isNaN(lat) && !isNaN(lon)) {
+    if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
       return [lat, lon];
     }
   }
@@ -66,32 +102,64 @@ export default function LocationTracker() {
   const { groups, addGroup, updateGroup, deleteGroup } = groupsHook;
   const routes = routesHook?.routes || [];
   const { toast } = useToast();
-  
-  const [selectedGroupId, setSelectedGroupIdState] = useState(activeGroupId || groups[0]?.id || '');
+
+  const [selectedGroupId, setSelectedGroupIdState] = useState(
+    activeGroupId || groups[0]?.id || ''
+  );
   const [isFormOpen, setFormOpen] = useState(false);
   const [groupToEdit, setGroupToEdit] = useState<Group | undefined>(undefined);
   const [isDeleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [groupToDelete, setGroupToDelete] = useState<Group | null>(null);
   const [isDownloadingMap, setIsDownloadingMap] = useState(false);
   const [isMapDownloaded, setIsMapDownloaded] = useState(false);
+  const [cachedTileCount, setCachedTileCount] = useState<number>(0);
   const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+
+  // Sync selectedGroupId when groups or activeGroupId load asynchronously
+  useEffect(() => {
+    if (activeGroupId && groups.some((g) => g.id === activeGroupId)) {
+      setSelectedGroupIdState(activeGroupId);
+      return;
+    }
+    if (groups.length > 0 && !groups.some((g) => g.id === selectedGroupId)) {
+      setSelectedGroupIdState(groups[0].id);
+    }
+  }, [activeGroupId, groups, selectedGroupId]);
 
   useEffect(() => {
     const meta = getOfflineMapMetadata();
     if (meta && meta.tileCount > 0) {
       setIsMapDownloaded(true);
+      setCachedTileCount(meta.tileCount);
     }
   }, []);
 
-  const selectedGroup = groups.find(g => g.id === selectedGroupId) || groups[0];
+  const selectedGroup = useMemo(
+    () => groups.find((g) => g.id === selectedGroupId) || groups[0],
+    [groups, selectedGroupId]
+  );
+
+  const hikers = useMemo(() => selectedGroup?.hikers || [], [selectedGroup]);
+
+  const avgBattery = useMemo(() => {
+    if (hikers.length === 0) return 0;
+    const sum = hikers.reduce((acc, h) => acc + (typeof h.battery === 'number' ? h.battery : 0), 0);
+    return Math.round(sum / hikers.length);
+  }, [hikers]);
+
+  const lowBatteryCount = useMemo(
+    () => hikers.filter((h) => typeof h.battery === 'number' && h.battery <= 25).length,
+    [hikers]
+  );
 
   const handleDownloadOfflineMap = async () => {
+    if (isDownloadingMap) return;
     setIsDownloadingMap(true);
     setDownloadProgress(0);
 
     const firstHiker = selectedGroup?.hikers?.find((h) => h.lastLocation || h.coords);
-    let centerLat = 43.5;
-    let centerLon = 42.0;
+    let centerLat = 43.355;
+    let centerLon = 42.439;
     if (firstHiker?.lastLocation) {
       centerLat = firstHiker.lastLocation.latitude;
       centerLon = firstHiker.lastLocation.longitude;
@@ -113,9 +181,10 @@ export default function LocationTracker() {
 
       if (res.success) {
         setIsMapDownloaded(true);
+        setCachedTileCount(res.count);
         toast({
           title: 'Офлайн-карта сохранена в кэш',
-          description: `Успешно загружено ${res.count} тайлов карты для перевала и окрестностей. Карта доступна без интернета.`,
+          description: `Загружено ${res.count} топографических тайлов для сектора группы. Карта доступна без связи.`,
         });
       } else {
         toast({
@@ -137,40 +206,42 @@ export default function LocationTracker() {
 
   const handleSetSelectedGroup = (id: string) => {
     setSelectedGroupIdState(id);
-    if(setActiveGroupId) setActiveGroupId(id);
-  }
+    if (setActiveGroupId) setActiveGroupId(id);
+  };
 
   const handleShowOnMap = (coords?: string) => {
     const parsed = parseCoords(coords);
     if (parsed) {
-        setView('map', { centerOn: parsed });
+      setView('map', { centerOn: parsed });
+    } else {
+      setView('map');
     }
   };
 
-  const getBatteryIconColor = (level: number) => {
-    if (level > 75) return 'text-green-500';
-    if (level > 25) return 'text-amber-500';
-    return 'text-red-500';
-  }
+  const getBatteryTone = (level: number) => {
+    if (level > 60) return { text: 'text-emerald-600 dark:text-emerald-400', bar: 'bg-emerald-500' };
+    if (level > 25) return { text: 'text-amber-600 dark:text-amber-400', bar: 'bg-amber-500' };
+    return { text: 'text-destructive', bar: 'bg-destructive' };
+  };
 
   const handleGroupSubmit = async (groupData: Omit<Group, 'id'>, id?: string) => {
     if (id) {
-        await updateGroup(id, groupData);
+      await updateGroup(id, groupData);
     } else {
-        const createdGroup = await addGroup(groupData);
-        if (createdGroup && createdGroup.id) {
-          handleSetSelectedGroup(createdGroup.id);
-        }
+      const createdGroup = await addGroup(groupData);
+      if (createdGroup && createdGroup.id) {
+        handleSetSelectedGroup(createdGroup.id);
+      }
     }
     setFormOpen(false);
     setGroupToEdit(undefined);
   };
-  
+
   const handleOpenForm = (group?: Group) => {
     setGroupToEdit(group);
     setFormOpen(true);
   };
-  
+
   const openDeleteDialog = (group: Group) => {
     setGroupToDelete(group);
     setDeleteDialogOpen(true);
@@ -178,264 +249,472 @@ export default function LocationTracker() {
 
   const confirmDelete = () => {
     if (groupToDelete) {
+      const nextGroupId = groups.find((g) => g.id !== groupToDelete.id)?.id || '';
       deleteGroup(groupToDelete.id);
       toast({
         title: 'Группа удалена',
-        description: `Группа "${groupToDelete.name}" была успешно удалена.`,
+        description: `Группа «${groupToDelete.name}» успешно удалена.`,
       });
-      setSelectedGroupIdState(groups.find(g => g.id !== groupToDelete.id)?.id || '');
+      setSelectedGroupIdState(nextGroupId);
+      if (setActiveGroupId && nextGroupId) setActiveGroupId(nextGroupId);
     }
     setDeleteDialogOpen(false);
     setGroupToDelete(null);
   };
 
-
   if (!selectedGroup && groups.length === 0) {
-     return (
-       <div className="p-4 md:p-6 space-y-6">
-         <Card className="bg-card border-border shadow-sm">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-3">
-              <Users className="size-6 text-primary"/>
-              Трекер группы
-            </CardTitle>
-          </CardHeader>
-          <CardContent>
-            <p className="text-muted-foreground mb-4">Группы не найдены. Создайте первую группу.</p>
-             <Button className="w-full sm:w-auto" onClick={() => handleOpenForm()}>
-                <Plus className="mr-2 size-4"/>
-                Создать группу
+    return (
+      <div className="p-4 md:p-6 max-w-4xl mx-auto">
+        <Card className="bg-card border-border/80 border-dashed">
+          <CardContent className="p-8 sm:p-12 text-center flex flex-col items-center gap-4">
+            <div className="size-14 rounded-2xl bg-primary/10 border border-primary/20 flex items-center justify-center text-primary">
+              <Users className="size-7" />
+            </div>
+            <div className="space-y-1.5 max-w-md">
+              <h2 className="text-xl font-bold text-foreground">Нет активных экспедиций</h2>
+              <p className="text-sm text-muted-foreground">
+                Создайте первую группу, чтобы отслеживать участников на топографической карте, контролировать заряд и радиус безопасности.
+              </p>
+            </div>
+            <Button className="mt-2 gap-2" onClick={() => handleOpenForm()}>
+              <Plus className="size-4" />
+              Создать группу
             </Button>
           </CardContent>
         </Card>
         <CreateGroupForm
-            key={groupToEdit?.id || 'new'}
-            open={isFormOpen} 
-            onOpenChange={(isOpen) => {
-                if (!isOpen) setGroupToEdit(undefined);
-                setFormOpen(isOpen);
-            }} 
-            onGroupSubmit={handleGroupSubmit} 
-            availableRoutes={routes}
-            groupToEdit={groupToEdit}
+          key={groupToEdit?.id || 'new'}
+          open={isFormOpen}
+          onOpenChange={(isOpen) => {
+            if (!isOpen) setGroupToEdit(undefined);
+            setFormOpen(isOpen);
+          }}
+          onGroupSubmit={handleGroupSubmit}
+          availableRoutes={routes}
+          groupToEdit={groupToEdit}
         />
-        </div>
+      </div>
     );
   }
 
-  const hikers = selectedGroup?.hikers || [];
-
   return (
-    <div className="p-4 md:p-6 space-y-6">
-      <Card className="bg-card border-border shadow-sm">
-        <CardHeader className="p-4 sm:p-6">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-            <CardTitle className="flex items-center gap-2.5 sm:gap-3 text-lg sm:text-xl">
-               <Users className="size-5 sm:size-6 text-primary shrink-0"/>
-               Трекер группы
-            </CardTitle>
-            <Badge variant="outline" className="w-max text-[10px] sm:text-xs px-2 py-0.5 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 flex items-center gap-1">
-              <ShieldCheck className="size-3 text-emerald-500 shrink-0" />
-              <span>E2EE Mesh</span>
-              <span className="hidden sm:inline">(Ed25519 + AES-256)</span>
+    <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto">
+      {/* Header & Controls */}
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h2 className="text-2xl font-bold tracking-tight text-foreground">
+              Трекер группы
+            </h2>
+            <Badge
+              variant="outline"
+              className="text-[11px] font-mono px-2 py-0.5 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25 gap-1"
+            >
+              <ShieldCheck className="size-3 shrink-0" />
+              E2EE Ed25519
             </Badge>
           </div>
-           {selectedGroup && (
-            <div className="text-sm text-muted-foreground pt-2 space-y-2">
-                <div className="flex items-center gap-2">
-                  <MapPin className="size-4" />
-                  <span>{selectedGroup.location}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-                  <div className="flex items-center gap-2">
-                    <Waypoints className="size-4" />
-                    <span>{selectedGroup.distance}</span>
-                  </div>
-                   <div className="flex items-center gap-2">
-                    <Mountain className="size-4" />
-                     <Badge variant="outline" className={cn('text-xs', difficultyStyles[selectedGroup.difficulty])}>{selectedGroup.difficulty}</Badge>
-                  </div>
-                  {selectedGroup.startDate && (
-                    <div className="flex items-center gap-1.5 text-xs text-foreground">
-                      <Calendar className="size-3.5 text-primary" />
-                      <span>Выход: {new Date(selectedGroup.startDate).toLocaleDateString('ru-RU')}</span>
-                    </div>
+          <p className="text-sm text-muted-foreground">
+            Мониторинг состава экспедиции, заряда устройств и криптографических маяков участников.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Select value={selectedGroup?.id || ''} onValueChange={handleSetSelectedGroup}>
+            <SelectTrigger className="w-full sm:w-[240px] bg-card border-border/80 font-medium">
+              <SelectValue placeholder="Выберите группу" />
+            </SelectTrigger>
+            <SelectContent>
+              {groups.map((group, idx) => (
+                <SelectItem key={`tracker-group-${group.id}-${idx}`} value={group.id}>
+                  {group.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <Button onClick={() => handleOpenForm()} size="sm" className="gap-1.5 h-10">
+            <Plus className="size-4" />
+            <span>Создать</span>
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5 h-10 bg-card"
+            onClick={() => setView('analytics')}
+          >
+            <BarChart3 className="size-4 text-primary" />
+            <span>Отчёт</span>
+          </Button>
+          {selectedGroup && (
+            <>
+              <Button
+                variant="outline"
+                size="icon"
+                className="size-10 bg-card"
+                onClick={() => handleOpenForm(selectedGroup)}
+                title="Редактировать группу"
+              >
+                <Pencil className="size-4" />
+                <span className="sr-only">Редактировать группу</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-10 text-destructive/80 hover:text-destructive hover:bg-destructive/10"
+                onClick={() => openDeleteDialog(selectedGroup)}
+                title="Удалить группу"
+              >
+                <Trash2 className="size-4" />
+                <span className="sr-only">Удалить группу</span>
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Expedition Summary KPI Strip */}
+      {selectedGroup && (
+        <Card className="bg-card border-border/80 shadow-sm overflow-hidden">
+          <div className="p-4 sm:p-5 border-b border-border/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h3 className="text-lg font-bold text-foreground truncate">
+                  {selectedGroup.name}
+                </h3>
+                <Badge
+                  variant="outline"
+                  className={cn(
+                    'text-[11px] font-medium',
+                    difficultyStyles[selectedGroup.difficulty] || ''
                   )}
-                  {selectedGroup.leaderName && (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <span className="text-muted-foreground font-medium">Руководитель:</span>
-                      <span className="text-foreground font-medium">{selectedGroup.leaderName}</span>
-                    </div>
-                  )}
-                </div>
+                >
+                  {selectedGroup.difficulty}
+                </Badge>
               </div>
-           )}
-        </CardHeader>
-        <CardContent className="p-4 sm:p-6 pt-0 sm:pt-0">
-            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-2">
-              <Select value={selectedGroupId} onValueChange={handleSetSelectedGroup}>
-                <SelectTrigger className="w-full sm:w-[220px] md:w-[250px]">
-                  <SelectValue placeholder="Выберите группу" />
-                </SelectTrigger>
-                <SelectContent>
-                  {groups.map((group, idx) => (
-                    <SelectItem key={`tracker-group-${group.id}-${idx}`} value={group.id}>{group.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-                <Button variant="outline" className="w-full sm:w-auto cursor-pointer" onClick={() => handleOpenForm()}>
-                    <Plus className="mr-1.5 size-4"/>
-                    Создать
-                </Button>
-                <Button variant="secondary" className="w-full sm:w-auto gap-1.5 cursor-pointer" onClick={() => setView('analytics')}>
-                    <BarChart3 className="size-4 text-primary" />
-                    <span>Сводный отчёт</span>
-                </Button>
-                {selectedGroup && (
-                <div className="flex gap-2 w-full sm:w-auto">
-                     <Button variant="ghost" className="flex-1 sm:flex-none cursor-pointer" onClick={() => handleOpenForm(selectedGroup)}>
-                        <Pencil className="mr-1.5 size-4"/>
-                        Редактировать
-                     </Button>
-                    <Button variant="destructive" size="icon" className="shrink-0 cursor-pointer" onClick={() => openDeleteDialog(selectedGroup)}>
-                        <Trash2 className="size-4"/>
-                        <span className="sr-only">Удалить группу</span>
-                    </Button>
-                </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground mt-1.5">
+                <span className="inline-flex items-center gap-1.5">
+                  <MapPin className="size-3.5 text-primary" />
+                  {selectedGroup.location}
+                </span>
+                {selectedGroup.startDate && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <Calendar className="size-3.5 text-primary" />
+                    Выход: {new Date(selectedGroup.startDate).toLocaleDateString('ru-RU')}
+                  </span>
                 )}
+                {selectedGroup.leaderName && (
+                  <span className="inline-flex items-center gap-1">
+                    Руководитель:
+                    <strong className="text-foreground font-semibold">
+                      {selectedGroup.leaderName}
+                    </strong>
+                  </span>
+                )}
+              </div>
             </div>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              className="gap-1.5 shrink-0 self-start sm:self-center"
+              onClick={() => handleShowOnMap(hikers[0]?.coords)}
+            >
+              <Navigation className="size-3.5 text-primary" />
+              <span>Показать группу на карте</span>
+            </Button>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border/60 bg-muted/20">
+            <div className="p-3.5 sm:p-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                Участники
+              </p>
+              <p className="text-xl font-bold font-mono tabular-nums text-foreground mt-0.5">
+                {hikers.length}
+              </p>
+            </div>
+            <div className="p-3.5 sm:p-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                Дистанция
+              </p>
+              <p className="text-xl font-bold font-mono tabular-nums text-foreground mt-0.5 truncate">
+                {selectedGroup.distance || '—'}
+              </p>
+            </div>
+            <div className="p-3.5 sm:p-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                Радиус контроля
+              </p>
+              <p className="text-xl font-bold font-mono tabular-nums text-foreground mt-0.5">
+                {selectedGroup.safeRadiusMeters ? `${selectedGroup.safeRadiusMeters} м` : '500 м'}
+              </p>
+            </div>
+            <div className="p-3.5 sm:p-4">
+              <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                Средний заряд
+              </p>
+              <div className="flex items-baseline gap-2 mt-0.5">
+                <p
+                  className={cn(
+                    'text-xl font-bold font-mono tabular-nums',
+                    getBatteryTone(avgBattery).text
+                  )}
+                >
+                  {avgBattery}%
+                </p>
+                {lowBatteryCount > 0 && (
+                  <span className="text-[11px] font-medium text-destructive">
+                    ({lowBatteryCount} низк.)
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {/* Hiker Roster Grid */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
+            <Radio className="size-3.5 text-primary" />
+            Телеметрия участников ({hikers.length})
+          </h3>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {hikers.map((hiker, idx) => {
+            const statusCfg = statusInfo[hiker.status] || {
+              icon: Mountain,
+              className: 'bg-muted text-muted-foreground border-border',
+              dot: 'bg-muted-foreground',
+            };
+            const StatusIcon = statusCfg.icon;
+            const batteryLevel = Math.max(0, Math.min(100, hiker.battery ?? 0));
+            const batteryTone = getBatteryTone(batteryLevel);
+            const BatteryIcon = batteryLevel <= 25 ? BatteryLow : Battery;
+
+            return (
+              <Card
+                key={`hiker-card-${selectedGroup?.id || 'grp'}-${hiker.id}-${idx}`}
+                className="bg-card border-border/80 hover:border-primary/40 transition-colors overflow-hidden flex flex-col justify-between"
+              >
+                <div className="p-4 space-y-3.5">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="relative shrink-0">
+                        <Avatar className="size-11 border border-border">
+                          <AvatarImage
+                            src={hiker.avatar}
+                            alt={hiker.name}
+                            width={44}
+                            height={44}
+                          />
+                          <AvatarFallback className="bg-primary/10 text-primary font-semibold text-sm">
+                            {hiker.name.charAt(0).toUpperCase()}
+                          </AvatarFallback>
+                        </Avatar>
+                        <span
+                          className={cn(
+                            'absolute -bottom-0.5 -right-0.5 size-3 rounded-full ring-2 ring-card',
+                            statusCfg.dot
+                          )}
+                        />
+                      </div>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <p className="font-semibold text-sm sm:text-base text-foreground truncate">
+                            {hiker.name}
+                          </p>
+                          {hiker.isVerified !== false && (
+                            <span
+                              className="inline-flex items-center gap-0.5 text-[10px] font-mono bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-500/20"
+                              title={`Подпись Ed25519 проверена. Отпечаток: ${hiker.keyFingerprint || 'VERIFIED'}`}
+                            >
+                              <ShieldCheck className="size-2.5 shrink-0" />
+                              <span>{hiker.keyFingerprint || 'Ed25519'}</span>
+                            </span>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2.5 text-xs text-muted-foreground mt-0.5 flex-wrap">
+                          <span className="inline-flex items-center gap-1">
+                            <History className="size-3" />
+                            {hiker.lastUpdate}
+                          </span>
+                          {hiker.privacyMode === 'REDUCED' && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-amber-600 dark:text-amber-400">
+                              <Eye className="size-3" />
+                              Сетка 200м
+                            </span>
+                          )}
+                          {hiker.privacyMode === 'STEALTH' && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground">
+                              <EyeOff className="size-3" />
+                              Скрытный
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    <Badge
+                      variant="outline"
+                      className={cn('shrink-0 text-[11px] py-0.5 px-2 font-medium', statusCfg.className)}
+                    >
+                      <StatusIcon className="mr-1 size-3" />
+                      {hiker.status}
+                    </Badge>
+                  </div>
+
+                  {/* Battery Bar + Contacts */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                        <BatteryIcon className={cn('size-3.5', batteryTone.text)} />
+                        Заряд устройства
+                      </span>
+                      <span className={cn('font-mono tabular-nums font-semibold', batteryTone.text)}>
+                        {batteryLevel}%
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                      <div
+                        className={cn('h-full rounded-full transition-all', batteryTone.bar)}
+                        style={{ width: `${batteryLevel}%` }}
+                      />
+                    </div>
+
+                    {(hiker.phone || hiker.emergencyContact) && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-[11px]">
+                        {hiker.phone && (
+                          <span className="inline-flex items-center gap-1 text-foreground/85 font-mono">
+                            <Phone className="size-3 text-primary" />
+                            {hiker.phone}
+                          </span>
+                        )}
+                        {hiker.emergencyContact && (
+                          <span className="text-muted-foreground">
+                            <strong className="text-destructive font-semibold">SOS:</strong>{' '}
+                            {hiker.emergencyContact}
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Coordinates footer + Jump to Map */}
+                <div className="px-4 py-2.5 border-t border-border/60 bg-muted/30 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
+                    <MapPin className="size-3.5 text-primary shrink-0" />
+                    <span className="font-mono tabular-nums truncate">
+                      {hiker.coords || 'Координаты скрыты'}
+                    </span>
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => handleShowOnMap(hiker.coords)}
+                    className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10 shrink-0 gap-1"
+                  >
+                    <span>На карте</span>
+                    <ChevronRight className="size-3.5" />
+                  </Button>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Offline Map Tile Cache Card */}
+      <Card className="bg-card border-border/80 shadow-sm">
+        <CardHeader className="p-4 sm:p-5 pb-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <CardTitle className="text-base font-semibold flex items-center gap-2">
+              <Download className="size-4 text-primary" />
+              Офлайн-кэш топографических карт
+            </CardTitle>
+            {isMapDownloaded && (
+              <Badge
+                variant="outline"
+                className="w-max text-[11px] font-mono bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/25 gap-1"
+              >
+                <CheckCircle2 className="size-3" />
+                Кэш активен{cachedTileCount > 0 ? ` (${cachedTileCount} тайлов)` : ''}
+              </Badge>
+            )}
+          </div>
+        </CardHeader>
+        <CardContent className="p-4 sm:p-5 pt-0 space-y-3">
+          <p className="text-xs sm:text-sm text-muted-foreground">
+            Предзагрузите фрагменты топографической карты для сектора выбранной группы, чтобы ориентироваться в горах при полном отсутствии сотовой связи.
+          </p>
+
+          {isDownloadingMap && downloadProgress !== null && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                <span className="text-muted-foreground">Кэширование тайлов...</span>
+                <span className="font-semibold text-primary">{downloadProgress}%</span>
+              </div>
+              <Progress value={downloadProgress} className="h-2" />
+            </div>
+          )}
+
+          <Button
+            className="w-full sm:w-auto gap-2"
+            onClick={handleDownloadOfflineMap}
+            disabled={isDownloadingMap}
+            variant={isMapDownloaded ? 'outline' : 'default'}
+          >
+            {isDownloadingMap ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Download className="size-4" />
+            )}
+            {isDownloadingMap
+              ? `Загрузка (${downloadProgress !== null ? `${downloadProgress}%` : '...'})`
+              : isMapDownloaded
+              ? 'Обновить офлайн-карту сектора'
+              : 'Скачать карту сектора'}
+          </Button>
         </CardContent>
-         <CreateGroupForm
-            key={groupToEdit?.id || 'new-group'}
-            open={isFormOpen}
-            onOpenChange={(isOpen) => {
-                if (!isOpen) setGroupToEdit(undefined);
-                setFormOpen(isOpen);
-            }}
-            onGroupSubmit={handleGroupSubmit}
-            availableRoutes={routes}
-            groupToEdit={groupToEdit}
-         />
       </Card>
 
-      <div className="space-y-4">
-        {hikers.map((hiker, idx) => {
-          const StatusIcon = statusInfo[hiker.status]?.icon || Mountain;
-          const statusClassName = statusInfo[hiker.status]?.className || '';
-          return (
-          <Card key={`hiker-card-${selectedGroup?.id || 'grp'}-${hiker.id}-${idx}`} className="bg-card border-border shadow-sm hover:shadow-md transition-shadow duration-200 overflow-hidden">
-            <div className="p-3 sm:p-4 flex items-center gap-3 sm:gap-4">
-              <Avatar className="size-10 sm:size-12 shrink-0">
-                <AvatarImage
-                  src={hiker.avatar}
-                  alt={hiker.name}
-                  width={48}
-                  height={48}
-                />
-                <AvatarFallback>{hiker.name.charAt(0)}</AvatarFallback>
-              </Avatar>
-              <div className="flex-grow min-w-0">
-                <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                  <p className="font-semibold text-sm sm:text-base text-card-foreground truncate">{hiker.name}</p>
-                  {hiker.isVerified !== false && (
-                    <span className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] font-mono bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-1 sm:px-1.5 py-0.5 rounded border border-emerald-500/20" title={`Подпись Ed25519 проверена. Отпечаток: ${hiker.keyFingerprint || 'VERIFIED'}`}>
-                      <ShieldCheck className="size-2.5 sm:size-3 text-emerald-500 shrink-0" />
-                      <span>{hiker.keyFingerprint || 'Ed25519'}</span>
-                    </span>
-                  )}
-                  {hiker.privacyMode === 'REDUCED' && (
-                    <span className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] bg-amber-500/10 text-amber-600 dark:text-amber-400 px-1 sm:px-1.5 py-0.5 rounded border border-amber-500/20" title="Огрубление координат до сетки 200x200м">
-                      <Eye className="size-2.5 sm:size-3 text-amber-500 shrink-0" />
-                      <span>Сетка 200м</span>
-                    </span>
-                  )}
-                  {hiker.privacyMode === 'STEALTH' && (
-                    <span className="inline-flex items-center gap-0.5 text-[9px] sm:text-[10px] bg-purple-500/10 text-purple-600 dark:text-purple-400 px-1 sm:px-1.5 py-0.5 rounded border border-purple-500/20" title="Скрытный режим: радиопередача отключена">
-                      <EyeOff className="size-2.5 sm:size-3 text-purple-500 shrink-0" />
-                      <span>Скрытный</span>
-                    </span>
-                  )}
-                </div>
-                <div className="flex items-center gap-3 sm:gap-4 text-xs text-muted-foreground mt-1 flex-wrap">
-                  <div className="flex items-center gap-1 sm:gap-1.5" title="Уровень заряда">
-                    <Battery className={cn("size-3.5 sm:size-4", getBatteryIconColor(hiker.battery))} />
-                    <span>{hiker.battery}%</span>
-                  </div>
-                  <div className="flex items-center gap-1 sm:gap-1.5" title="Последнее обновление">
-                    <History className="size-3.5 sm:size-4" />
-                    <span>{hiker.lastUpdate}</span>
-                  </div>
-                  {hiker.phone && (
-                    <div className="flex items-center gap-1 sm:gap-1.5 text-foreground/80 font-mono text-[11px]" title="Номер телефона">
-                      <Phone className="size-3 text-primary" />
-                      <span>{hiker.phone}</span>
-                    </div>
-                  )}
-                  {hiker.emergencyContact && (
-                    <div className="text-[11px] text-muted-foreground" title="Контакт для экстренной связи">
-                      <span className="font-medium text-destructive/80">SOS:</span> {hiker.emergencyContact}
-                    </div>
-                  )}
-                </div>
-              </div>
-              <Badge variant="outline" className={cn("shrink-0 text-[11px] sm:text-xs py-0.5 px-2", statusClassName)}>
-                <StatusIcon className="mr-1 sm:mr-1.5 size-3 sm:size-3.5" />
-                <span>{hiker.status}</span>
-              </Badge>
-            </div>
-            <Separator />
-            <div className="p-3 sm:p-4 flex items-center justify-between gap-2 sm:gap-4 bg-muted/50">
-              <div className="flex items-center gap-1.5 sm:gap-2 text-xs sm:text-sm text-muted-foreground min-w-0">
-                  <MapPin className="size-3.5 sm:size-4 text-primary shrink-0"/>
-                  <span className="font-mono truncate">{hiker.coords}</span>
-              </div>
-              <Button variant="ghost" size="icon" onClick={() => handleShowOnMap(hiker.coords)} className="text-muted-foreground hover:text-primary shrink-0 size-8 sm:size-9">
-                  <ChevronRight className="size-4 sm:size-5" />
-                  <span className="sr-only">Показать на карте</span>
-              </Button>
-            </div>
-          </Card>
-        )})}
-      </div>
-      
-      <Card className="bg-card border-border">
-        <CardHeader>
-            <CardTitle className="text-lg text-card-foreground flex items-center gap-2"><Download/>Офлайн-карты</CardTitle>
-        </CardHeader>
-        <CardContent>
-            <p className="text-sm text-muted-foreground mb-4">Скачайте карты для использования в офлайн-режиме, когда нет связи.</p>
-            <Button
-              className="w-full gap-2"
-              onClick={handleDownloadOfflineMap}
-              disabled={isDownloadingMap}
-              variant={isMapDownloaded ? 'outline' : 'default'}
-            >
-              <Download className="size-4" />
-              {isDownloadingMap
-                ? `Загрузка тайлов (${downloadProgress !== null ? `${downloadProgress}%` : 'кэширование'}...)`
-                : isMapDownloaded
-                ? 'Обновить карту перевала (кэш активен)'
-                : 'Скачать карту перевала'}
-            </Button>
-        </CardContent>
-      </Card>
+      <CreateGroupForm
+        key={groupToEdit?.id || 'new-group'}
+        open={isFormOpen}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setGroupToEdit(undefined);
+          setFormOpen(isOpen);
+        }}
+        onGroupSubmit={handleGroupSubmit}
+        availableRoutes={routes}
+        groupToEdit={groupToEdit}
+      />
 
       <AlertDialog open={isDeleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Вы уверены?</AlertDialogTitle>
+            <AlertDialogTitle>Удалить группу?</AlertDialogTitle>
             <AlertDialogDescription>
-              Это действие нельзя отменить. Группа "{groupToDelete?.name}" и все связанные с ней данные, включая чат, будут удалены.
+              Это действие нельзя отменить. Группа «{groupToDelete?.name}» и связанные с ней данные телеметрии и чата будут удалены.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Отмена</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-destructive hover:bg-destructive/90">Удалить</AlertDialogAction>
+            <AlertDialogAction
+              onClick={confirmDelete}
+              className="bg-destructive hover:bg-destructive/90 text-destructive-foreground"
+            >
+              Удалить
+            </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
     </div>
   );
 }
-
-    

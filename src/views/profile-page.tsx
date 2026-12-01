@@ -43,15 +43,7 @@ import {
   User,
   Lock,
   Phone,
-  Compass,
-  Siren,
-  Mountain,
-  ShieldAlert,
-  Sparkles,
-  XCircle,
-  ExternalLink,
 } from 'lucide-react';
-import { Badge } from '@/shared/ui/badge';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
 import { Separator } from '@/shared/ui/separator';
 import { Label } from '@/shared/ui/label';
@@ -80,10 +72,14 @@ import {
   getOrCreateLocalIdentity,
   rotateLocalIdentity,
 } from '@/core/security/identity-manager';
+import { Rbac } from '@/core/security/rbac-service';
 import { UserIdentity, PrivacyMode, Route } from '@/core/domain/types';
 import { routeRepository } from '@/core/repositories';
 import { exportRoutesAsGpx } from '@/core/utils/gpx-exporter';
 import { useAppContext, type AppUserProfile } from '@/entities/app';
+import { BatteryDeviceHealth, PendingSyncQueue } from '@/features/device-health';
+import { safeStorageGet, safeStorageSet } from '@/shared/lib/resilient-storage';
+import { resilientFetch } from '@/shared/lib/resilient-fetch';
 
 interface NotificationSetting {
   id: string;
@@ -116,21 +112,9 @@ interface ThemeOption {
 }
 
 const themeOptions: ThemeOption[] = [
-  {
-    id: 'light',
-    label: 'Светлая',
-    icon: Sun,
-  },
-  {
-    id: 'dark',
-    label: 'Темная',
-    icon: Moon,
-  },
-  {
-    id: 'system',
-    label: 'Системная',
-    icon: Monitor,
-  },
+  { id: 'light', label: 'Светлая', icon: Sun },
+  { id: 'dark', label: 'Темная', icon: Moon },
+  { id: 'system', label: 'Системная', icon: Monitor },
 ];
 
 export interface ProfilePageProps {
@@ -148,11 +132,50 @@ const fallbackDefaultProfile: AppUserProfile = {
   bio: '',
 };
 
+/**
+ * Compresses and resizes an uploaded image DataURL to max 256x256 JPEG (q=0.82)
+ * so large mobile photos never exceed localStorage quota or the 600KB API limit.
+ */
+function compressAvatarDataUrl(dataUrl: string): Promise<string> {
+  return new Promise((resolve) => {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      resolve(dataUrl);
+      return;
+    }
+    const img = new window.Image();
+    img.onload = () => {
+      try {
+        const MAX_DIM = 256;
+        let { width, height } = img;
+        if (width > MAX_DIM || height > MAX_DIM) {
+          const ratio = Math.min(MAX_DIM / width, MAX_DIM / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(dataUrl);
+          return;
+        }
+        ctx.drawImage(img, 0, 0, width, height);
+        const compressed = canvas.toDataURL('image/jpeg', 0.82);
+        resolve(compressed || dataUrl);
+      } catch {
+        resolve(dataUrl);
+      }
+    };
+    img.onerror = () => resolve(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
 export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {}) {
   const { toast } = useToast();
   const { theme, setTheme } = useTheme();
 
-  // Safely resolve context when wrapped in AppProvider, or fallback gracefully in isolated tests
   let contextProfile: AppUserProfile = fallbackDefaultProfile;
   let contextUpdateProfile = (_data: Partial<AppUserProfile>) => {};
 
@@ -161,7 +184,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
     contextProfile = ctx.userProfile;
     contextUpdateProfile = ctx.updateUserProfile;
   } catch {
-    // Graceful fallback when rendered without AppProvider (e.g., in unit tests)
+    // Graceful fallback in isolated unit tests without AppProvider
   }
 
   const userProfile: AppUserProfile = useMemo(
@@ -186,9 +209,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
       profile?.experienceLevel,
     ]
   );
+
   const updateUserProfile = onUpdateProfile || contextUpdateProfile;
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [mounted, setMounted] = useState(false);
   const [identity, setIdentity] = useState<UserIdentity | null>(null);
   const [privacyMode, setPrivacyMode] = useState<PrivacyMode>('NORMAL');
   const [isRotatingKey, setIsRotatingKey] = useState(false);
@@ -196,11 +219,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
   const [isExportingGpx, setIsExportingGpx] = useState(false);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
 
-  // Profile data & edit dialog
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [formProfile, setFormProfile] = useState<AppUserProfile>(userProfile);
 
-  // Sync formProfile with userProfile when dialog is not actively being edited
   useEffect(() => {
     if (!isEditDialogOpen) {
       setFormProfile(userProfile);
@@ -208,25 +229,23 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
   }, [userProfile, isEditDialogOpen]);
 
   useEffect(() => {
-    setMounted(true);
-
-    // Инициализация криптографической идентичности
     getOrCreateLocalIdentity(userProfile.displayName || 'Пользователь').then((id) => {
       setIdentity(id);
     });
 
-    // Загрузка режима приватности
-    const savedPrivacy = (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined'
-      ? window.localStorage.getItem('treeline_privacy_mode')
-      : null) as PrivacyMode | null;
+    const savedPrivacy = safeStorageGet('treeline_privacy_mode') as PrivacyMode | null;
     if (savedPrivacy && ['NORMAL', 'REDUCED', 'STEALTH'].includes(savedPrivacy)) {
       setPrivacyMode(savedPrivacy);
     }
 
-    // Загрузка реальных пользовательских маршрутов
-    routeRepository.getRoutes(true).then((loadedRoutes) => {
-      setRoutes(loadedRoutes);
-    });
+    routeRepository
+      .getRoutes(true)
+      .then((loadedRoutes) => {
+        setRoutes(loadedRoutes);
+      })
+      .catch(() => {
+        setRoutes([]);
+      });
   }, [userProfile.displayName]);
 
   const handleAvatarClick = () => {
@@ -249,21 +268,22 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
     setIsUploadingAvatar(true);
     toast({
       title: 'Загрузка аватара',
-      description: 'Обработка и сохранение фотографии профиля...',
+      description: 'Оптимизация и сохранение фотографии профиля...',
     });
 
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       const result = event.target?.result as string;
       if (result) {
-        setTimeout(() => {
-          updateUserProfile({ avatarUrl: result });
-          setIsUploadingAvatar(false);
-          toast({
-            title: 'Аватар обновлен',
-            description: 'Новое фото профиля успешно установлено.',
-          });
-        }, 400);
+        const optimized = await compressAvatarDataUrl(result);
+        updateUserProfile({ avatarUrl: optimized });
+        setIsUploadingAvatar(false);
+        toast({
+          title: 'Аватар обновлен',
+          description: 'Новое фото профиля успешно установлено.',
+        });
+      } else {
+        setIsUploadingAvatar(false);
       }
     };
     reader.onerror = () => {
@@ -286,12 +306,13 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
   const handleSaveProfile = async () => {
     updateUserProfile(formProfile);
 
-    // Обновляем криптографическую идентичность под новое имя
     try {
-      const updatedIdentity = await rotateLocalIdentity(formProfile.displayName || 'Пользователь');
+      const updatedIdentity = await rotateLocalIdentity(
+        formProfile.displayName || 'Пользователь'
+      );
       setIdentity(updatedIdentity);
     } catch {
-      // Ignore
+      // ignore
     }
 
     setIsEditDialogOpen(false);
@@ -303,21 +324,27 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const totalDistanceKm = routes.reduce((acc, r) => {
     const num = parseFloat((r.distance || '').replace(/[^\d.]/g, ''));
-    return acc + (isNaN(num) ? 0 : num);
+    return acc + (Number.isNaN(num) ? 0 : num);
   }, 0);
 
   const totalTrackPoints = routes.reduce((acc, r) => acc + (r.path?.length || 0), 0);
 
   const profileCompletionChecks = [
     { id: 'avatar', label: 'Фото профиля', completed: Boolean(userProfile.avatarUrl) },
-    { id: 'name', label: 'Имя профиля', completed: Boolean(userProfile.displayName && userProfile.displayName !== 'Мой профиль') },
+    {
+      id: 'name',
+      label: 'Имя профиля',
+      completed: Boolean(userProfile.displayName && userProfile.displayName !== 'Мой профиль'),
+    },
     { id: 'email', label: 'Email контакт', completed: Boolean(userProfile.email) },
     { id: 'phone', label: 'Телефон', completed: Boolean(userProfile.phone) },
     { id: 'emergency', label: 'SOS контакт', completed: Boolean(userProfile.emergencyContact) },
     { id: 'crypto', label: 'Ключ Ed25519', completed: Boolean(identity?.publicKey) },
   ];
   const completedFieldsCount = profileCompletionChecks.filter((c) => c.completed).length;
-  const profileCompletion = Math.round((completedFieldsCount / profileCompletionChecks.length) * 100);
+  const profileCompletion = Math.round(
+    (completedFieldsCount / profileCompletionChecks.length) * 100
+  );
 
   const handleExportGpx = async () => {
     setIsExportingGpx(true);
@@ -326,7 +353,8 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
       if (!allRoutes || allRoutes.length === 0) {
         toast({
           title: 'Нет данных для экспорта',
-          description: 'В истории маршрутов пока нет созданных треков. Создайте свой первый маршрут на карте!',
+          description:
+            'В истории маршрутов пока нет созданных треков. Создайте свой первый маршрут на карте!',
           variant: 'destructive',
         });
         return;
@@ -341,8 +369,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
         title: 'Маршруты экспортированы в GPX',
         description: `Успешно выгружено ${allRoutes.length} маршрутов (${totalPts} точек трека) в файл ${filename}.`,
       });
-    } catch (err) {
-      console.error('GPX Export failed:', err);
+    } catch {
       toast({
         title: 'Ошибка экспорта',
         description: 'Не удалось сформировать GPX файл.',
@@ -355,13 +382,17 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const handlePrivacyChange = (mode: PrivacyMode) => {
     setPrivacyMode(mode);
-    if (typeof window !== 'undefined' && typeof window.localStorage !== 'undefined') {
-      window.localStorage.setItem('treeline_privacy_mode', mode);
-    }
-    fetch('/api/profile', {
+    safeStorageSet('treeline_privacy_mode', mode);
+
+    resilientFetch('/api/profile', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...Rbac.getAuthHeaders(),
+      },
       body: JSON.stringify({ privacyMode: mode }),
+      timeoutMs: 5000,
+      retries: 1,
     }).catch(() => {});
 
     toast({
@@ -377,22 +408,38 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const handleCopyPublicKey = () => {
     if (!identity?.publicKey) return;
-    navigator.clipboard.writeText(identity.publicKey);
-    toast({
-      title: 'Открытый ключ скопирован',
-      description: 'Публичный ключ Ed25519 скопирован в буфер обмена.',
-    });
+    try {
+      navigator.clipboard?.writeText(identity.publicKey);
+      toast({
+        title: 'Открытый ключ скопирован',
+        description: 'Публичный ключ Ed25519 скопирован в буфер обмена.',
+      });
+    } catch {
+      toast({
+        title: 'Не удалось скопировать ключ',
+        description: 'Скопируйте публичный ключ вручную из поля ниже.',
+        variant: 'destructive',
+      });
+    }
   };
 
   const handleRotateKey = async () => {
+    if (isRotatingKey) return;
     setIsRotatingKey(true);
     try {
-      const newIdentity = await rotateLocalIdentity(userProfile.displayName || 'Пользователь');
+      const newIdentity = await rotateLocalIdentity(
+        userProfile.displayName || 'Пользователь'
+      );
       setIdentity(newIdentity);
-      fetch('/api/profile', {
+      resilientFetch('/api/profile', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...Rbac.getAuthHeaders(),
+        },
         body: JSON.stringify({ publicKey: newIdentity.publicKey }),
+        timeoutMs: 5000,
+        retries: 1,
       }).catch(() => {});
       toast({
         title: 'Ключи успешно обновлены',
@@ -419,13 +466,15 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
     });
   };
 
-  const userInitial = userProfile.displayName ? userProfile.displayName.charAt(0).toUpperCase() : '';
+  const userInitial = userProfile.displayName
+    ? userProfile.displayName.charAt(0).toUpperCase()
+    : '';
 
   return (
-    <div className="p-4 md:p-6 space-y-6 max-w-7xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div className="p-4 md:p-6 space-y-6 max-w-6xl mx-auto">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-bold text-foreground">Личный кабинет</h2>
+          <h2 className="text-2xl font-bold tracking-tight text-foreground">Личный кабинет</h2>
           <p className="text-xs sm:text-sm text-muted-foreground mt-0.5">
             Управление данными профиля, безопасностью и синхронизацией
           </p>
@@ -447,9 +496,13 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
         {/* -------------------- TAB 1: ПРОФИЛЬ -------------------- */}
         <TabsContent value="profile" className="space-y-6 focus-visible:outline-none">
           {/* User Info Card */}
-          <Card className="bg-card border-border shadow-sm">
-            <CardContent className="p-6 flex flex-col sm:flex-row items-center gap-6">
-              <div className="relative group cursor-pointer" onClick={handleAvatarClick} title="Нажмите, чтобы сменить фото">
+          <Card className="bg-card border-border/80 shadow-sm">
+            <CardContent className="p-5 sm:p-6 flex flex-col sm:flex-row items-center gap-6">
+              <div
+                className="relative group cursor-pointer shrink-0"
+                onClick={handleAvatarClick}
+                title="Нажмите, чтобы сменить фото"
+              >
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -459,7 +512,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   onChange={handleAvatarFileChange}
                   disabled={isUploadingAvatar}
                 />
-                <Avatar className="size-24 border-4 border-background ring-2 ring-primary transition-opacity group-hover:opacity-90">
+                <Avatar className="size-24 border-4 border-background ring-2 ring-primary/60 transition-opacity group-hover:opacity-90">
                   {userProfile.avatarUrl ? (
                     <AvatarImage
                       src={userProfile.avatarUrl}
@@ -486,53 +539,66 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                     handleAvatarClick();
                   }}
                   disabled={isUploadingAvatar}
-                  className="absolute -bottom-2 -right-2 size-8 rounded-full border-2 border-background bg-card hover:bg-accent shadow-sm"
+                  className="absolute -bottom-1.5 -right-1.5 size-8 rounded-full border-2 border-background bg-card hover:bg-muted shadow-sm"
                   title="Сделать снимок / Загрузить фото"
                 >
                   <Camera className="size-4 text-foreground" />
                   <span className="sr-only">Сменить фото</span>
                 </Button>
               </div>
-              <div className="text-center sm:text-left flex-grow space-y-3">
+
+              <div className="text-center sm:text-left flex-grow space-y-3 min-w-0">
                 <div>
                   <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                    <CardTitle className="text-2xl">{userProfile.displayName || 'Мой профиль'}</CardTitle>
-                    <span className="text-xs bg-primary/10 text-primary px-2.5 py-0.5 rounded-full font-medium border border-primary/20 flex items-center gap-1">
+                    <CardTitle className="text-2xl font-bold">
+                      {userProfile.displayName || 'Мой профиль'}
+                    </CardTitle>
+                    <span className="text-[11px] font-mono bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 px-2 py-0.5 rounded-md font-medium border border-emerald-500/25 flex items-center gap-1">
                       <ShieldCheck className="size-3.5" /> E2EE Active
                     </span>
                   </div>
                   <CardDescription className="flex items-center justify-center sm:justify-start gap-2 mt-1">
-                    <Mail className="size-4" />
+                    <Mail className="size-3.5 text-primary" />
                     {userProfile.email || 'Email не указан'}
                   </CardDescription>
                   {userProfile.phone && (
-                    <p className="text-xs text-muted-foreground flex items-center justify-center sm:justify-start gap-1.5 mt-0.5">
-                      <Phone className="size-3.5" />
+                    <p className="text-xs text-muted-foreground flex items-center justify-center sm:justify-start gap-1.5 mt-0.5 font-mono">
+                      <Phone className="size-3.5 text-primary" />
                       <span>{userProfile.phone}</span>
                     </p>
                   )}
                   {userProfile.bio && (
-                    <p className="text-xs text-foreground/80 mt-1 max-w-md italic">
+                    <p className="text-xs text-foreground/85 mt-1.5 max-w-md italic">
                       «{userProfile.bio}»
                     </p>
                   )}
                 </div>
 
                 {/* Profile Completion Progress Bar */}
-                <div className="pt-2 border-t border-border/60 max-w-md">
+                <div className="pt-2.5 border-t border-border/60 max-w-md mx-auto sm:mx-0">
                   <div className="flex items-center justify-between text-xs mb-1.5">
                     <span className="font-medium text-foreground flex items-center gap-1.5">
                       <CheckCircle2 className="size-3.5 text-emerald-500 shrink-0" />
                       Заполненность профиля
                     </span>
-                    <span className="font-semibold text-primary font-mono">{profileCompletion}%</span>
+                    <span className="font-semibold text-primary font-mono tabular-nums">
+                      {profileCompletion}%
+                    </span>
                   </div>
                   <Progress value={profileCompletion} className="h-2 bg-muted" />
-                  <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-muted-foreground">
+                  <div className="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[11px] text-muted-foreground justify-center sm:justify-start">
                     {profileCompletionChecks.map((item) => (
                       <span key={item.id} className="flex items-center gap-1">
-                        <Check className={`size-3 ${item.completed ? 'text-emerald-500' : 'text-muted-foreground/40'}`} />
-                        <span className={item.completed ? 'text-foreground/80' : 'text-muted-foreground/60'}>
+                        <Check
+                          className={`size-3 ${
+                            item.completed ? 'text-emerald-500' : 'text-muted-foreground/40'
+                          }`}
+                        />
+                        <span
+                          className={
+                            item.completed ? 'text-foreground/85' : 'text-muted-foreground/60'
+                          }
+                        >
                           {item.label}
                         </span>
                       </span>
@@ -540,12 +606,21 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   </div>
                 </div>
               </div>
-              <div className="flex flex-col sm:flex-row gap-2 sm:ml-auto w-full sm:w-auto">
-                <Button variant="outline" onClick={handleOpenEditDialog} className="w-full sm:w-auto">
+
+              <div className="flex flex-col sm:flex-row gap-2 sm:ml-auto w-full sm:w-auto shrink-0">
+                <Button
+                  variant="outline"
+                  onClick={handleOpenEditDialog}
+                  className="w-full sm:w-auto"
+                >
                   <Edit3 className="mr-2 size-4" />
                   Редактировать
                 </Button>
-                <Button variant="ghost" onClick={handleLogout} className="w-full sm:w-auto text-destructive hover:bg-destructive/10">
+                <Button
+                  variant="ghost"
+                  onClick={handleLogout}
+                  className="w-full sm:w-auto text-destructive hover:bg-destructive/10"
+                >
                   <LogOut className="mr-2 size-4" />
                   Сброс
                 </Button>
@@ -555,9 +630,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Statistics Card with GPX Export */}
-            <Card className="lg:col-span-1 border-border shadow-sm flex flex-col justify-between">
+            <Card className="lg:col-span-1 border-border/80 shadow-sm flex flex-col justify-between">
               <div>
-                <CardHeader className="p-4 sm:p-6 pb-3">
+                <CardHeader className="p-5 pb-3">
                   <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                     <TrendingUp className="size-5 text-primary shrink-0" />
                     Статистика
@@ -566,36 +641,42 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                     Реальные маршруты и пройденный километраж
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-4 sm:p-6 pt-0 space-y-3">
-                  <div className="p-3 bg-muted/50 rounded-lg flex items-center gap-3.5 border border-transparent hover:border-primary/50 transition-colors">
-                    <div className="p-2.5 bg-primary/10 text-primary rounded-full shrink-0">
-                      <TrendingUp className="size-5" />
+                <CardContent className="p-5 pt-0 space-y-3">
+                  <div className="p-3 bg-muted/45 rounded-lg flex items-center gap-3.5 border border-border/50">
+                    <div className="p-2 bg-primary/10 text-primary rounded-lg shrink-0">
+                      <TrendingUp className="size-4" />
                     </div>
                     <div>
-                      <p className="text-muted-foreground text-xs font-medium">Создано маршрутов</p>
-                      <p className="text-lg font-bold text-foreground">{routes.length}</p>
+                      <p className="text-muted-foreground text-xs font-medium">
+                        Создано маршрутов
+                      </p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-foreground">
+                        {routes.length}
+                      </p>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-muted/50 rounded-lg flex items-center gap-3.5 border border-transparent hover:border-accent/50 transition-colors">
-                    <div className="p-2.5 bg-accent/10 text-accent rounded-full shrink-0">
-                      <MapPin className="size-5" />
+                  <div className="p-3 bg-muted/45 rounded-lg flex items-center gap-3.5 border border-border/50">
+                    <div className="p-2 bg-amber-500/10 text-amber-600 dark:text-amber-400 rounded-lg shrink-0">
+                      <MapPin className="size-4" />
                     </div>
                     <div>
                       <p className="text-muted-foreground text-xs font-medium">Общая дистанция</p>
-                      <p className="text-lg font-bold text-foreground">
+                      <p className="text-lg font-bold font-mono tabular-nums text-foreground">
                         {totalDistanceKm > 0 ? `${totalDistanceKm.toFixed(1)} км` : '0 км'}
                       </p>
                     </div>
                   </div>
 
-                  <div className="p-3 bg-muted/50 rounded-lg flex items-center gap-3.5 border border-transparent hover:border-emerald-500/50 transition-colors">
-                    <div className="p-2.5 bg-emerald-500/10 text-emerald-500 rounded-full shrink-0">
-                      <FileCode className="size-5" />
+                  <div className="p-3 bg-muted/45 rounded-lg flex items-center gap-3.5 border border-border/50">
+                    <div className="p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-lg shrink-0">
+                      <FileCode className="size-4" />
                     </div>
                     <div>
-                      <p className="text-muted-foreground text-xs font-medium">Точек трека (Waypoints)</p>
-                      <p className="text-lg font-bold text-foreground">
+                      <p className="text-muted-foreground text-xs font-medium">
+                        Точек трека (Waypoints)
+                      </p>
+                      <p className="text-lg font-bold font-mono tabular-nums text-foreground">
                         {totalTrackPoints}
                       </p>
                     </div>
@@ -603,11 +684,11 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                 </CardContent>
               </div>
 
-              <div className="p-4 sm:p-6 pt-2 space-y-2">
+              <div className="p-5 pt-2 space-y-2">
                 <Button
                   onClick={handleExportGpx}
                   disabled={isExportingGpx}
-                  className="w-full flex items-center justify-center gap-2 bg-primary hover:bg-primary/90 text-primary-foreground font-medium shadow-sm transition-all text-xs sm:text-sm h-10"
+                  className="w-full flex items-center justify-center gap-2 font-medium text-xs sm:text-sm h-10"
                 >
                   <Download className={`size-4 ${isExportingGpx ? 'animate-bounce' : ''}`} />
                   <span>{isExportingGpx ? 'Формирование GPX...' : 'Экспорт истории в GPX'}</span>
@@ -619,24 +700,29 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
             </Card>
 
             {/* Settings Card */}
-            <Card className="lg:col-span-2 border-border shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <Settings className="size-5" />
+            <Card className="lg:col-span-2 border-border/80 shadow-sm">
+              <CardHeader className="p-5 pb-3">
+                <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
+                  <Settings className="size-5 text-primary" />
                   Настройки приложения
                 </CardTitle>
                 <CardDescription>Управляйте уведомлениями и темой интерфейса.</CardDescription>
               </CardHeader>
-              <CardContent className="space-y-6">
+              <CardContent className="p-5 pt-2 space-y-6">
                 <div>
-                  <Label className="font-semibold flex items-center gap-2 mb-4">
-                    <Bell className="size-4" />
+                  <Label className="font-semibold flex items-center gap-2 mb-3 text-sm">
+                    <Bell className="size-4 text-primary" />
                     Уведомления
                   </Label>
-                  <div className="space-y-3">
+                  <div className="space-y-2.5">
                     {notificationSettings.map((setting) => (
-                      <div key={setting.id} className="flex items-center justify-between p-3 bg-muted/50 rounded-lg">
-                        <Label htmlFor={setting.id}>{setting.label}</Label>
+                      <div
+                        key={setting.id}
+                        className="flex items-center justify-between p-3 bg-muted/40 rounded-lg border border-border/50"
+                      >
+                        <Label htmlFor={setting.id} className="cursor-pointer">
+                          {setting.label}
+                        </Label>
                         <Switch id={setting.id} defaultChecked={setting.defaultChecked} />
                       </div>
                     ))}
@@ -644,22 +730,30 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                 </div>
                 <Separator />
                 <div>
-                  <Label className="font-semibold flex items-center gap-2 mb-4">
-                    <Palette className="size-4" />
+                  <Label className="font-semibold flex items-center gap-2 mb-3 text-sm">
+                    <Palette className="size-4 text-primary" />
                     Тема оформления
                   </Label>
-                  <RadioGroup value={theme || 'system'} onValueChange={setTheme} className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <RadioGroup
+                    value={theme || 'system'}
+                    onValueChange={setTheme}
+                    className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+                  >
                     {themeOptions.map((option) => {
                       const Icon = option.icon;
                       return (
                         <Label
                           key={`theme-option-${option.id}`}
                           htmlFor={`theme-input-${option.id}`}
-                          className="flex flex-col items-center gap-2 p-4 rounded-lg border cursor-pointer hover:bg-accent/50 transition-colors [&:has([data-state=checked])]:bg-accent [&:has([data-state=checked])]:text-accent-foreground"
+                          className="flex flex-col items-center gap-2 p-4 rounded-lg border border-border/80 bg-muted/20 cursor-pointer hover:bg-muted/60 transition-colors [&:has([data-state=checked])]:border-primary [&:has([data-state=checked])]:bg-primary/10 [&:has([data-state=checked])]:text-primary"
                         >
-                          <Icon className="size-6" />
-                          {option.label}
-                          <RadioGroupItem value={option.id} id={`theme-input-${option.id}`} className="sr-only" />
+                          <Icon className="size-5" />
+                          <span className="text-xs font-medium">{option.label}</span>
+                          <RadioGroupItem
+                            value={option.id}
+                            id={`theme-input-${option.id}`}
+                            className="sr-only"
+                          />
                         </Label>
                       );
                     })}
@@ -668,14 +762,20 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
               </CardContent>
             </Card>
           </div>
+
+          {/* Battery & Device Health + Pending Sync Queue */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
+            <BatteryDeviceHealth />
+            <PendingSyncQueue />
+          </div>
         </TabsContent>
 
         {/* -------------------- TAB 2: БЕЗОПАСНОСТЬ -------------------- */}
         <TabsContent value="security" className="space-y-6 focus-visible:outline-none">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* Cryptographic Identity (Ed25519 & E2EE) Card */}
-            <Card className="lg:col-span-2 border-primary/30 shadow-sm bg-card/60 backdrop-blur-sm">
-              <CardHeader className="p-4 sm:p-6">
+            <Card className="lg:col-span-2 border-primary/30 shadow-sm bg-card">
+              <CardHeader className="p-5">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
@@ -698,13 +798,13 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   </Button>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-4">
-                <div className="p-3 bg-muted/60 rounded-lg space-y-1.5 border border-border/70">
+              <CardContent className="p-5 pt-0 space-y-4">
+                <div className="p-3.5 bg-muted/50 rounded-lg space-y-1.5 border border-border/70">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                       Идентификатор пользователя (User ID)
                     </Label>
-                    <span className="text-[10px] bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-mono px-2 py-0.5 rounded">
+                    <span className="text-[10px] bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-mono px-2 py-0.5 rounded border border-emerald-500/25">
                       Verified
                     </span>
                   </div>
@@ -713,7 +813,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   </p>
                 </div>
 
-                <div className="p-3 bg-muted/60 rounded-lg space-y-1.5 border border-border/70">
+                <div className="p-3.5 bg-muted/50 rounded-lg space-y-1.5 border border-border/70">
                   <div className="flex items-center justify-between">
                     <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                       Открытый ключ подписи (Ed25519 Public Key)
@@ -728,7 +828,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                       Копировать
                     </Button>
                   </div>
-                  <p className="font-mono text-xs text-muted-foreground break-all bg-background/80 p-2 rounded border border-border/50">
+                  <p className="font-mono text-xs text-muted-foreground break-all bg-background/80 p-2.5 rounded border border-border/60">
                     {identity?.publicKey || 'Генерация аппаратного ключа...'}
                   </p>
                 </div>
@@ -736,9 +836,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
             </Card>
 
             {/* Privacy Modes Selector */}
-            <Card className="lg:col-span-1 border-border shadow-sm">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2 text-lg">
+            <Card className="lg:col-span-1 border-border/80 shadow-sm">
+              <CardHeader className="p-5 pb-3">
+                <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                   <Eye className="size-5 text-primary" />
                   Приватность геоданных
                 </CardTitle>
@@ -746,19 +846,21 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   Уровень детализации передачи координат в эфир
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
+              <CardContent className="p-5 pt-0 space-y-2.5">
                 <div
                   onClick={() => handlePrivacyChange('NORMAL')}
                   className={`p-3 rounded-lg border cursor-pointer transition-colors flex items-start gap-3 ${
                     privacyMode === 'NORMAL'
-                      ? 'border-primary bg-primary/10 text-primary-foreground'
+                      ? 'border-primary bg-primary/10'
                       : 'border-border hover:bg-muted/50'
                   }`}
                 >
                   <Navigation className="size-5 text-primary shrink-0 mt-0.5" />
                   <div>
                     <p className="text-sm font-semibold text-foreground">NORMAL (Стандарт)</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Точные координаты GNSS (~5м) для проводника и группы</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Точные координаты GNSS (~5м) для проводника и группы
+                    </p>
                   </div>
                 </div>
 
@@ -766,14 +868,16 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   onClick={() => handlePrivacyChange('REDUCED')}
                   className={`p-3 rounded-lg border cursor-pointer transition-colors flex items-start gap-3 ${
                     privacyMode === 'REDUCED'
-                      ? 'border-primary bg-primary/10 text-primary-foreground'
+                      ? 'border-primary bg-primary/10'
                       : 'border-border hover:bg-muted/50'
                   }`}
                 >
                   <Eye className="size-5 text-amber-500 shrink-0 mt-0.5" />
                   <div>
                     <p className="text-sm font-semibold text-foreground">REDUCED (Огрубление)</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Сетка 200х200м без микро-траекторий и скорости</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Сетка 200х200м без микро-траекторий и скорости
+                    </p>
                   </div>
                 </div>
 
@@ -781,23 +885,25 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   onClick={() => handlePrivacyChange('STEALTH')}
                   className={`p-3 rounded-lg border cursor-pointer transition-colors flex items-start gap-3 ${
                     privacyMode === 'STEALTH'
-                      ? 'border-primary bg-primary/10 text-primary-foreground'
+                      ? 'border-primary bg-primary/10'
                       : 'border-border hover:bg-muted/50'
                   }`}
                 >
                   <EyeOff className="size-5 text-destructive shrink-0 mt-0.5" />
                   <div>
                     <p className="text-sm font-semibold text-foreground">STEALTH (Стелс)</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">Локальная запись трека, радиоэфир отключен</p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Локальная запись трека, радиоэфир отключен
+                    </p>
                   </div>
                 </div>
               </CardContent>
             </Card>
           </div>
 
-          {/* Security Protocols and Cryptographic Overview Card */}
-          <Card className="border-border shadow-sm bg-card">
-            <CardHeader className="p-4 sm:p-6 pb-3">
+          {/* Security Protocols Overview Card */}
+          <Card className="border-border/80 shadow-sm bg-card">
+            <CardHeader className="p-5 pb-3">
               <CardTitle className="flex items-center gap-2 text-base sm:text-lg">
                 <Lock className="size-5 text-primary shrink-0" />
                 Криптографическая защита и протоколы связи
@@ -806,7 +912,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                 Архитектура нулевого доверия (Zero-Knowledge) для полевых и оффлайн условий
               </CardDescription>
             </CardHeader>
-            <CardContent className="p-4 sm:p-6 pt-0">
+            <CardContent className="p-5 pt-0">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="p-3.5 bg-muted/40 rounded-lg border border-border/60 space-y-1.5">
                   <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
@@ -893,7 +999,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                   id="edit-emergency"
                   placeholder="+7 (999) 111-22-33"
                   value={formProfile.emergencyContact}
-                  onChange={(e) => setFormProfile({ ...formProfile, emergencyContact: e.target.value })}
+                  onChange={(e) =>
+                    setFormProfile({ ...formProfile, emergencyContact: e.target.value })
+                  }
                 />
               </div>
             </div>
@@ -902,7 +1010,12 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
               <Label htmlFor="edit-experience">Опыт в туризме</Label>
               <Select
                 value={formProfile.experienceLevel}
-                onValueChange={(val) => setFormProfile({ ...formProfile, experienceLevel: val as AppUserProfile['experienceLevel'] })}
+                onValueChange={(val) =>
+                  setFormProfile({
+                    ...formProfile,
+                    experienceLevel: val as AppUserProfile['experienceLevel'],
+                  })
+                }
               >
                 <SelectTrigger id="edit-experience">
                   <SelectValue placeholder="Выберите уровень" />
@@ -910,7 +1023,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
                 <SelectContent>
                   <SelectItem value="Beginner">Новичок (ПВД, легкие тропы)</SelectItem>
                   <SelectItem value="Intermediate">Любитель (Походы 1-2 к.с.)</SelectItem>
-                  <SelectItem value="Advanced">Опытный (Горные/водные походы 3-4 к.с.)</SelectItem>
+                  <SelectItem value="Advanced">
+                    Опытный (Горные/водные походы 3-4 к.с.)
+                  </SelectItem>
                   <SelectItem value="Expert">Эксперт / Инструктор</SelectItem>
                 </SelectContent>
               </Select>

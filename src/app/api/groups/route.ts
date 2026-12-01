@@ -71,7 +71,9 @@ export async function PUT(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 90, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
+  const auth = authenticateRequest(req, {
+    requiredRole: ['guide', 'rescuer', 'admin'],
+  });
   if (!auth.authenticated && auth.response) return auth.response;
 
   try {
@@ -82,7 +84,13 @@ export async function PUT(req: NextRequest) {
 
     const { id, ...data } = validation.data;
     const existing = ServerDbService.getGroupById(id);
-    if (existing && existing.adminId && existing.adminId !== auth.user.uid && auth.user.role !== 'admin' && auth.user.uid !== 'anonymous-hiker') {
+    if (
+      existing &&
+      existing.adminId &&
+      existing.adminId !== auth.user.uid &&
+      auth.user.role !== 'admin' &&
+      auth.user.role !== 'rescuer'
+    ) {
       return NextResponse.json(
         { success: false, error: 'Запрещено редактировать чужую группу', code: 'FORBIDDEN' },
         { status: 403 }
@@ -100,7 +108,9 @@ export async function DELETE(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 60, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
+  const auth = authenticateRequest(req, {
+    requiredRole: ['guide', 'rescuer', 'admin'],
+  });
   if (!auth.authenticated && auth.response) return auth.response;
 
   try {
@@ -114,7 +124,12 @@ export async function DELETE(req: NextRequest) {
     }
 
     const existing = ServerDbService.getGroupById(id.trim());
-    if (existing && existing.adminId && existing.adminId !== auth.user.uid && auth.user.role !== 'admin' && auth.user.uid !== 'anonymous-hiker') {
+    if (
+      existing &&
+      existing.adminId &&
+      existing.adminId !== auth.user.uid &&
+      auth.user.role !== 'admin'
+    ) {
       return NextResponse.json(
         { success: false, error: 'Запрещено удалять чужую группу', code: 'FORBIDDEN' },
         { status: 403 }

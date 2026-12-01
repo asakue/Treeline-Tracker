@@ -391,10 +391,12 @@ export default function MapRouteDrawer() {
               opacity: 0.65,
               interactive: true,
             });
-            altLine.bindTooltip(
-              `<b>Альтернатива: ${variant.name}</b><br/>${variant.stats.distanceKm} км • Кликните для выбора`,
-              { sticky: true }
-            );
+            const tooltipEl = L.DomUtil.create('div', 'space-y-0.5 text-xs');
+            const tooltipTitle = L.DomUtil.create('div', 'font-bold', tooltipEl);
+            tooltipTitle.textContent = `Альтернатива: ${variant.name}`;
+            const tooltipMeta = L.DomUtil.create('div', '', tooltipEl);
+            tooltipMeta.textContent = `${variant.stats.distanceKm} км • Кликните для выбора`;
+            altLine.bindTooltip(tooltipEl, { sticky: true });
             altLine.on('click', (ev) => {
               L.DomEvent.stopPropagation(ev);
               handleSelectSuggestion(variant);
@@ -429,9 +431,14 @@ export default function MapRouteDrawer() {
         draggable: true,
       }).addTo(map);
 
-      startMarker.bindPopup(
-        `🟢 <b>Точка А (Старт)</b><br/>${startPoint[0].toFixed(4)}, ${startPoint[1].toFixed(4)}<br/><span style="font-size:11px;color:#64748b;">(Перетащите для изменения)</span>`
-      );
+      const startPopupEl = L.DomUtil.create('div', 'space-y-0.5 text-xs');
+      const startTitle = L.DomUtil.create('div', 'font-bold', startPopupEl);
+      startTitle.textContent = 'Точка А (Старт)';
+      const startCoord = L.DomUtil.create('div', 'font-mono', startPopupEl);
+      startCoord.textContent = `${startPoint[0].toFixed(4)}, ${startPoint[1].toFixed(4)}`;
+      const startHint = L.DomUtil.create('div', 'text-[11px] opacity-70', startPopupEl);
+      startHint.textContent = 'Перетащите маркер для изменения';
+      startMarker.bindPopup(startPopupEl);
 
       startMarker.on('dragend', (e) => {
         const newLatLng = e.target.getLatLng();
@@ -453,9 +460,14 @@ export default function MapRouteDrawer() {
           draggable: true,
         }).addTo(map);
 
-        endMarker.bindPopup(
-          `🏁 <b>Точка Б (Финиш)</b><br/>${endPoint[0].toFixed(4)}, ${endPoint[1].toFixed(4)}<br/><span style="font-size:11px;color:#64748b;">(Перетащите для изменения)</span>`
-        );
+        const endPopupEl = L.DomUtil.create('div', 'space-y-0.5 text-xs');
+        const endTitle = L.DomUtil.create('div', 'font-bold', endPopupEl);
+        endTitle.textContent = 'Точка Б (Финиш)';
+        const endCoord = L.DomUtil.create('div', 'font-mono', endPopupEl);
+        endCoord.textContent = `${endPoint[0].toFixed(4)}, ${endPoint[1].toFixed(4)}`;
+        const endHint = L.DomUtil.create('div', 'text-[11px] opacity-70', endPopupEl);
+        endHint.textContent = 'Перетащите маркер для изменения';
+        endMarker.bindPopup(endPopupEl);
 
         endMarker.on('dragend', (e) => {
           const newLatLng = e.target.getLatLng();

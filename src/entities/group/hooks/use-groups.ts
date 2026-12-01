@@ -5,8 +5,18 @@ import type { Group, Hiker } from '@/entities/group';
 import { groupRepository } from '@/core/repositories';
 import { groupChats as initialChats } from '../model/groups-data';
 import { IdentityManager } from '@/core/security/identity-manager';
+import {
+  safeStorageGet,
+  safeStorageReadJson,
+  safeStorageWriteJson,
+} from '@/shared/lib/resilient-storage';
 
 const CHATS_STORAGE_KEY = 'groupChats';
+const GROUPS_STORAGE_KEY = 'hiker_groups_data';
+
+function isChatsRecord(value: unknown): value is Record<string, { messages: unknown[] }> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
 
 export const useGroups = () => {
   const [groups, setGroups] = useState<Group[]>([]);
@@ -18,9 +28,9 @@ export const useGroups = () => {
       setGroups(data);
 
       if (typeof window !== 'undefined') {
-        const savedChats = localStorage.getItem(CHATS_STORAGE_KEY);
+        const savedChats = safeStorageGet(CHATS_STORAGE_KEY);
         if (!savedChats) {
-          localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(initialChats));
+          safeStorageWriteJson(CHATS_STORAGE_KEY, initialChats);
         }
       }
     } catch (error) {
@@ -37,10 +47,18 @@ export const useGroups = () => {
       loadGroups();
     };
 
+    const handleCrossTabStorage = (e: StorageEvent) => {
+      if (e.key === GROUPS_STORAGE_KEY) {
+        loadGroups();
+      }
+    };
+
     if (typeof window !== 'undefined') {
       window.addEventListener('hiker_groups_updated', handleUpdate);
+      window.addEventListener('storage', handleCrossTabStorage);
       return () => {
         window.removeEventListener('hiker_groups_updated', handleUpdate);
+        window.removeEventListener('storage', handleCrossTabStorage);
       };
     }
   }, [loadGroups]);
@@ -50,7 +68,7 @@ export const useGroups = () => {
       setGroups((currentGroups) =>
         currentGroups.map((group) => ({
           ...group,
-          hikers: group.hikers.map((hiker) => {
+          hikers: (group.hikers || []).map((hiker) => {
             const matchingSimulatedHiker = simulatedHikers.find((sh) => sh.id === hiker.id);
             return matchingSimulatedHiker || hiker;
           }),
@@ -59,58 +77,56 @@ export const useGroups = () => {
     }
   }, []);
 
-  const saveGroups = useCallback(
-    async (updatedGroups: Group[]) => {
-      try {
-        setGroups(updatedGroups);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('hiker_groups_data', JSON.stringify(updatedGroups));
-          window.dispatchEvent(new Event('hiker_groups_updated'));
+  const saveGroups = useCallback(async (updatedGroups: Group[]) => {
+    try {
+      setGroups(updatedGroups);
+      if (typeof window !== 'undefined') {
+        safeStorageWriteJson(GROUPS_STORAGE_KEY, updatedGroups);
+        window.dispatchEvent(new Event('hiker_groups_updated'));
+      }
+    } catch (error) {
+      console.error('Failed to save groups:', error);
+    }
+  }, []);
+
+  const addGroup = useCallback(async (newGroupData: Omit<Group, 'id'>) => {
+    const newGroupId = `group-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const sharedKeyId =
+      newGroupData.sharedKeyId || `key_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+
+    const newGroup: Group = {
+      ...newGroupData,
+      id: newGroupId,
+      sharedKeyId,
+    };
+
+    try {
+      await IdentityManager.getOrCreateGroupKey(newGroupId);
+    } catch (err) {
+      console.warn('Failed to auto-generate AES group key:', err);
+    }
+
+    await groupRepository.createGroup(newGroup);
+    setGroups((prev) => [...prev.filter((g) => g.id !== newGroup.id), newGroup]);
+
+    try {
+      if (typeof window !== 'undefined') {
+        const currentChats = safeStorageReadJson<Record<string, { messages: unknown[] }>>(
+          CHATS_STORAGE_KEY,
+          {},
+          isChatsRecord
+        );
+        if (!currentChats[newGroup.id]) {
+          currentChats[newGroup.id] = { messages: [] };
+          safeStorageWriteJson(CHATS_STORAGE_KEY, currentChats);
         }
-      } catch (error) {
-        console.error('Failed to save groups:', error);
       }
-    },
-    []
-  );
+    } catch (error) {
+      console.error('Failed to create chat for new group', error);
+    }
 
-  const addGroup = useCallback(
-    async (newGroupData: Omit<Group, 'id'>) => {
-      const newGroupId = `group-${Date.now()}`;
-      const sharedKeyId = newGroupData.sharedKeyId || `key_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
-
-      const newGroup: Group = {
-        ...newGroupData,
-        id: newGroupId,
-        sharedKeyId,
-      };
-
-      try {
-        await IdentityManager.getOrCreateGroupKey(newGroupId);
-      } catch (err) {
-        console.warn('Failed to auto-generate AES group key:', err);
-      }
-
-      await groupRepository.createGroup(newGroup);
-      setGroups((prev) => [...prev, newGroup]);
-
-      try {
-        if (typeof window !== 'undefined') {
-          const savedChats = localStorage.getItem(CHATS_STORAGE_KEY);
-          const currentChats = savedChats ? JSON.parse(savedChats) : {};
-          if (!currentChats[newGroup.id]) {
-            currentChats[newGroup.id] = { messages: [] };
-            localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(currentChats));
-          }
-        }
-      } catch (error) {
-        console.error('Failed to create chat for new group', error);
-      }
-
-      return newGroup;
-    },
-    []
-  );
+    return newGroup;
+  }, []);
 
   const updateGroup = useCallback(
     async (id: string, updatedData: Omit<Group, 'id'>) => {
@@ -123,32 +139,32 @@ export const useGroups = () => {
         id,
       };
 
-      await groupRepository.updateGroup(updatedGroup);
-      setGroups((prev) => prev.map((g) => (g.id === id ? updatedGroup : g)));
+      const saved = await groupRepository.updateGroup(updatedGroup);
+      setGroups((prev) => prev.map((g) => (g.id === id ? saved : g)));
     },
     [groups]
   );
 
-  const deleteGroup = useCallback(
-    async (groupId: string) => {
-      await groupRepository.deleteGroup(groupId);
-      setGroups((prev) => prev.filter((g) => g.id !== groupId));
+  const deleteGroup = useCallback(async (groupId: string) => {
+    await groupRepository.deleteGroup(groupId);
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
 
-      try {
-        if (typeof window !== 'undefined') {
-          const savedChats = localStorage.getItem(CHATS_STORAGE_KEY);
-          const currentChats = savedChats ? JSON.parse(savedChats) : {};
-          if (currentChats[groupId]) {
-            delete currentChats[groupId];
-            localStorage.setItem(CHATS_STORAGE_KEY, JSON.stringify(currentChats));
-          }
+    try {
+      if (typeof window !== 'undefined') {
+        const currentChats = safeStorageReadJson<Record<string, { messages: unknown[] }>>(
+          CHATS_STORAGE_KEY,
+          {},
+          isChatsRecord
+        );
+        if (currentChats[groupId]) {
+          delete currentChats[groupId];
+          safeStorageWriteJson(CHATS_STORAGE_KEY, currentChats);
         }
-      } catch (error) {
-        console.error(`Failed to delete chat for group ${groupId}`, error);
       }
-    },
-    []
-  );
+    } catch (error) {
+      console.error(`Failed to delete chat for group ${groupId}`, error);
+    }
+  }, []);
 
   return {
     groups,
@@ -160,4 +176,3 @@ export const useGroups = () => {
     updateGroupsWithSimulatedData,
   };
 };
-

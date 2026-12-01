@@ -1,8 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useCallback } from 'react';
 import L from 'leaflet';
-// Ensure global L is available before leaflet plugins load
 if (typeof window !== 'undefined') {
   (window as any).L = L;
   try {
@@ -12,99 +11,269 @@ if (typeof window !== 'undefined') {
   }
 }
 import { useAppContext } from '@/entities/app';
-import { 
-  createStartPopupContent, 
-  createEndPopupContent, 
+import {
+  createStartPopupContent,
+  createEndPopupContent,
   createRemoveOverlayControl,
   createHikerPopupContent,
   createStartIcon,
   createEndIcon,
-  DefaultIcon,
+  createUserLocationIcon,
   HikerIcon,
 } from '@/shared/lib/map-utils';
 import { MAP_LAYERS, createTileLayer } from '@/shared/lib/map-layers';
-import { Layers, Mountain, Navigation, Map as MapIcon, ShieldCheck, Lock, Users, AlertTriangle } from 'lucide-react';
+import {
+  Layers,
+  Mountain,
+  Navigation,
+  ShieldCheck,
+  Users,
+  AlertTriangle,
+  Crosshair,
+  Loader2,
+  X,
+  Check,
+} from 'lucide-react';
 import { Button } from '@/shared/ui/button';
 import { Badge } from '@/shared/ui/badge';
 import type { Group } from '@/entities/group';
-import { 
-  calculateCrossTrackDistance, 
-  calculateBearing, 
-  evaluateMovementDirection 
+import {
+  calculateCrossTrackDistance,
+  calculateBearing,
+  evaluateMovementDirection,
 } from '@/entities/route';
-import { 
-  GeofenceDebouncer, 
-  type DebouncedGeofenceEvaluation 
+import {
+  GeofenceDebouncer,
+  type DebouncedGeofenceEvaluation,
 } from '@/core/location';
+import { useToast } from '@/shared/hooks/use-toast';
+import { cn } from '@/shared/lib/utils';
+
+interface RouteLayerBundle {
+  group: L.LayerGroup;
+  polyline: L.Polyline;
+  startMarker: L.Marker;
+  endMarker?: L.Marker;
+}
+
+const DEFAULT_MAP_CENTER: [number, number] = [43.355, 42.439];
+const TILE_FALLBACK_ORDER: Array<keyof typeof MAP_LAYERS> = [
+  'opentopomap',
+  'osmStandard',
+  'cartoDark',
+];
+
+function isValidLatLng(lat: number, lng: number): boolean {
+  return (
+    Number.isFinite(lat) &&
+    Number.isFinite(lng) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lng >= -180 &&
+    lng <= 180
+  );
+}
+
+function sanitizeLatLngTuple(point: unknown): [number, number] | null {
+  if (!Array.isArray(point) || point.length < 2) return null;
+  const lat = Number(point[0]);
+  const lng = Number(point[1]);
+  return isValidLatLng(lat, lng) ? [lat, lng] : null;
+}
+
+function sanitizePath(path: unknown): [number, number][] {
+  if (!Array.isArray(path)) return [];
+  const valid: [number, number][] = [];
+  for (const pt of path) {
+    const clean = sanitizeLatLngTuple(pt);
+    if (clean) valid.push(clean);
+  }
+  return valid;
+}
 
 export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const activeTileLayerRef = useRef<L.TileLayer | null>(null);
   const overlayLayersRef = useRef<Map<string, L.Polygon>>(new Map());
   const overlayControlsRef = useRef<Map<string, L.Control>>(new Map());
-  const drawnRoutesRef = useRef<Map<string, L.Layer>>(new Map());
+  const drawnRoutesRef = useRef<Map<string, RouteLayerBundle>>(new Map());
   const drawnHikersRef = useRef<Map<string, L.Layer>>(new Map());
+  const userLocationMarkerRef = useRef<L.Marker | null>(null);
   const hikerClusterGroupRef = useRef<any>(null);
   const safeRadiusCircleRef = useRef<L.Circle | null>(null);
   const hasFittedBoundsRef = useRef<boolean>(false);
-  const debouncerRef = useRef<GeofenceDebouncer>(new GeofenceDebouncer({ windowSize: 3, hysteresisMeters: 15 }));
+  const debouncerRef = useRef<GeofenceDebouncer>(
+    new GeofenceDebouncer({ windowSize: 3, hysteresisMeters: 15 })
+  );
 
   const [currentLayerId, setCurrentLayerId] = useState<string>('opentopomap');
   const [showLayerMenu, setShowLayerMenu] = useState<boolean>(false);
-  const [activeGeofenceBreaches, setActiveGeofenceBreaches] = useState<DebouncedGeofenceEvaluation[]>([]);
+  const [isLocating, setIsLocating] = useState<boolean>(false);
+  const [activeGeofenceBreaches, setActiveGeofenceBreaches] = useState<
+    DebouncedGeofenceEvaluation[]
+  >([]);
 
-  const { setView, mapOverlays, removeMapOverlay, activeGroupId, groupsHook, routesHook } = useAppContext();
+  const { toast } = useToast();
+  const {
+    setView,
+    mapOverlays,
+    removeMapOverlay,
+    activeGroupId,
+    groupsHook,
+    routesHook,
+  } = useAppContext();
   const routes = routesHook?.routes || [];
   const { groups } = groupsHook;
-  const activeGroup = groups.find(g => g.id === activeGroupId);
+  const activeGroup = groups.find((g) => g.id === activeGroupId);
+  const activeRoute = routes.find((r) => r.id === activeGroup?.routeId);
 
-  // Auto-fit helper to frame the active route or active group members
-  const fitToActiveRouteOrHikers = () => {
+  const attachTileLayerWithFallback = useCallback(
+    (
+      mapInstance: L.Map,
+      layerKey: keyof typeof MAP_LAYERS,
+      visited: Set<string> = new Set()
+    ) => {
+      visited.add(layerKey);
+      const layer = createTileLayer(layerKey);
+      layer.addTo(mapInstance);
+      activeTileLayerRef.current = layer;
+
+      let tileFailures = 0;
+      layer.on('tileerror', () => {
+        tileFailures++;
+        if (
+          tileFailures === 5 &&
+          mapRef.current &&
+          activeTileLayerRef.current === layer
+        ) {
+          const nextFallback = TILE_FALLBACK_ORDER.find((id) => !visited.has(id));
+          if (nextFallback) {
+            try {
+              mapRef.current.removeLayer(layer);
+            } catch {
+              // ignore removal race
+            }
+            attachTileLayerWithFallback(mapRef.current, nextFallback, visited);
+            if (isMountedRef.current) {
+              setCurrentLayerId(nextFallback);
+              toast({
+                title: 'Автопереключение слоя карты',
+                description: `Сервер тайлов недоступен — активирован резервный слой «${MAP_LAYERS[nextFallback]?.shortName || nextFallback}».`,
+              });
+            }
+          }
+        }
+      });
+
+      return layer;
+    },
+    [toast]
+  );
+
+  const fitToActiveRouteOrHikers = useCallback(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const activeRoute = routes.find(r => r.id === activeGroup?.routeId);
-    if (activeRoute?.path && activeRoute.path.length > 0) {
-      const bounds = L.latLngBounds(activeRoute.path);
+    const cleanRoutePath = sanitizePath(activeRoute?.path);
+    if (cleanRoutePath.length > 0) {
+      const bounds = L.latLngBounds(cleanRoutePath);
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [40, 40], maxZoom: 15 });
+        map.fitBounds(bounds, { padding: [48, 48], maxZoom: 15 });
         return;
       }
     }
 
     const activeHikers = activeGroup?.hikers || [];
     const validCoords: [number, number][] = [];
-    activeHikers.forEach(h => {
+    activeHikers.forEach((h) => {
       const matches = h.coords?.match(/[-+]?\d*\.?\d+/g);
       if (matches && matches.length >= 2) {
         const lat = parseFloat(matches[0]);
         const lng = parseFloat(matches[1]);
-        if (!isNaN(lat) && !isNaN(lng)) validCoords.push([lat, lng]);
+        if (isValidLatLng(lat, lng)) {
+          validCoords.push([lat, lng]);
+        }
       }
     });
 
     if (validCoords.length > 0) {
       const bounds = L.latLngBounds(validCoords);
       if (bounds.isValid()) {
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 14 });
+        map.fitBounds(bounds, { padding: [56, 56], maxZoom: 14 });
         return;
       }
     }
 
-    map.setView([43.5, 42], 8);
-  };
+    map.setView(DEFAULT_MAP_CENTER, 10);
+  }, [activeRoute, activeGroup]);
+
+  const handleLocateUser = useCallback(() => {
+    if (typeof navigator === 'undefined' || !('geolocation' in navigator)) {
+      toast({
+        title: 'Геолокация недоступна',
+        description: 'Браузер не поддерживает определение координат GNSS.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    setIsLocating(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        if (!isMountedRef.current) return;
+        setIsLocating(false);
+        const lat = pos.coords.latitude;
+        const lng = pos.coords.longitude;
+        if (!isValidLatLng(lat, lng)) return;
+        const coords: [number, number] = [lat, lng];
+        const map = mapRef.current;
+        if (!map) return;
+
+        if (userLocationMarkerRef.current) {
+          userLocationMarkerRef.current.setLatLng(coords);
+        } else {
+          userLocationMarkerRef.current = L.marker(coords, {
+            icon: createUserLocationIcon(),
+          })
+            .bindTooltip(`Ваша позиция (±${Math.round(pos.coords.accuracy)} м)`)
+            .addTo(map);
+        }
+        map.flyTo(coords, 14, { duration: 0.9 });
+      },
+      (err) => {
+        if (!isMountedRef.current) return;
+        setIsLocating(false);
+        toast({
+          title: 'Не удалось определить позицию',
+          description:
+            err.code === 1
+              ? 'Разрешите доступ к геолокации в настройках браузера.'
+              : err.code === 3
+              ? 'Истекло время ожидания ответа GNSS. Попробуйте выйти на открытое место.'
+              : 'Сигнал GNSS временно недоступен.',
+          variant: 'destructive',
+        });
+      },
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  }, [toast]);
 
   // Reset auto-fit on active group change
   useEffect(() => {
     hasFittedBoundsRef.current = false;
   }, [activeGroupId]);
 
-  // Handle ResizeObserver to prevent blank/gray tile rendering on container layout shifts
+  // ResizeObserver prevents gray tiles on sidebar collapse or viewport resize
   useEffect(() => {
-    if (!mapContainerRef.current) return;
+    if (!mapContainerRef.current || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
-      mapRef.current?.invalidateSize();
+      try {
+        mapRef.current?.invalidateSize();
+      } catch {
+        // ignore resize race during unmount
+      }
     });
     observer.observe(mapContainerRef.current);
 
@@ -118,75 +287,65 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
     };
   }, []);
 
-  // Initialize map
+  // Initialize Leaflet map once
   useEffect(() => {
+    isMountedRef.current = true;
+
     if (mapContainerRef.current && !mapRef.current) {
-        // Clear leftover leaflet ID on container to prevent StrictMode re-init crash
-        if ((mapContainerRef.current as any)._leaflet_id) {
-          delete (mapContainerRef.current as any)._leaflet_id;
-        }
+      if ((mapContainerRef.current as any)._leaflet_id) {
+        delete (mapContainerRef.current as any)._leaflet_id;
+      }
 
-        const center: [number, number] = centerOn || [43.5, 42]; // Caucasus fallback
-        
-        const mapInstance = L.map(mapContainerRef.current!, { 
-          attributionControl: true,
-          zoomControl: true,
-        }).setView(center, 8);
-        
-        mapRef.current = mapInstance;
+      const center: [number, number] = sanitizeLatLngTuple(centerOn) || DEFAULT_MAP_CENTER;
 
-        // OpenTopoMap with elevation contours & DEM relief by default
-        const initialLayer = createTileLayer('opentopomap');
-        initialLayer.addTo(mapInstance);
-        activeTileLayerRef.current = initialLayer;
+      const mapInstance = L.map(mapContainerRef.current, {
+        attributionControl: true,
+        zoomControl: true,
+      }).setView(center, 10);
 
-        // Resilient fallback: If OpenTopoMap hits network/rate limits, seamlessly switch to OSM standard
-        let tileFailures = 0;
-        initialLayer.on('tileerror', () => {
-          tileFailures++;
-          if (tileFailures >= 5 && mapRef.current && activeTileLayerRef.current === initialLayer) {
-            console.warn('[MapView] OpenTopoMap rate limit detected, switching to OSM Standard');
-            mapRef.current.removeLayer(initialLayer);
-            const fallbackLayer = createTileLayer('osmStandard');
-            fallbackLayer.addTo(mapRef.current);
-            activeTileLayerRef.current = fallbackLayer;
-            setCurrentLayerId('osmStandard');
-          }
-        });
+      mapRef.current = mapInstance;
 
-        // Initialize Marker Cluster Group for Hikers (leaflet.markercluster)
-        const clusterGroup = (L as any).markerClusterGroup ? (L as any).markerClusterGroup({
-          maxClusterRadius: 40,
-          spiderfyOnMaxZoom: true,
-          showCoverageOnHover: false,
-          iconCreateFunction: (cluster: any) => {
-            const count = cluster.getChildCount();
-            return L.divIcon({
-              html: `<div class="flex items-center justify-center w-8 h-8 rounded-full bg-primary text-primary-foreground font-bold text-xs shadow-lg border-2 border-background ring-2 ring-primary/40">${count}</div>`,
-              className: 'hiker-marker-cluster',
-              iconSize: L.point(32, 32),
-            });
-          },
-        }) : L.layerGroup();
+      attachTileLayerWithFallback(mapInstance, 'opentopomap');
 
-        clusterGroup.addTo(mapInstance);
-        hikerClusterGroupRef.current = clusterGroup;
+      const clusterGroup = (L as any).markerClusterGroup
+        ? (L as any).markerClusterGroup({
+            maxClusterRadius: 42,
+            spiderfyOnMaxZoom: true,
+            showCoverageOnHover: false,
+            iconCreateFunction: (cluster: any) => {
+              const count = cluster.getChildCount();
+              return L.divIcon({
+                html: `<div class="flex items-center justify-center w-8 h-8 rounded-lg bg-primary text-primary-foreground font-mono font-bold text-xs shadow-lg border-2 border-background ring-2 ring-primary/40">${count}</div>`,
+                className: 'hiker-marker-cluster',
+                iconSize: L.point(32, 32),
+              });
+            },
+          })
+        : L.layerGroup();
 
-        // Invalidate size immediately once DOM settles
-        requestAnimationFrame(() => {
+      clusterGroup.addTo(mapInstance);
+      hikerClusterGroupRef.current = clusterGroup;
+
+      requestAnimationFrame(() => {
+        if (isMountedRef.current) {
           mapInstance.invalidateSize();
-        });
+        }
+      });
     }
 
     return () => {
+      isMountedRef.current = false;
       if (mapRef.current) {
-        drawnRoutesRef.current.forEach((layer) => {
-          if (layer instanceof L.LayerGroup) {
-            layer.clearLayers();
-          }
+        drawnRoutesRef.current.forEach((bundle) => {
+          bundle.group.clearLayers();
         });
         drawnRoutesRef.current.clear();
         drawnHikersRef.current.clear();
+
+        if (userLocationMarkerRef.current) {
+          userLocationMarkerRef.current.remove();
+          userLocationMarkerRef.current = null;
+        }
 
         if (hikerClusterGroupRef.current) {
           if (mapRef.current.hasLayer(hikerClusterGroupRef.current)) {
@@ -224,171 +383,200 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
         delete (mapContainerRef.current as any)._leaflet_id;
       }
     };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-fit on initial mount when route or hikers are ready
+  // Auto-fit once routes or activeGroup load
   useEffect(() => {
-    if (!hasFittedBoundsRef.current && !centerOn && mapRef.current && (routes.length > 0 || activeGroup)) {
+    if (
+      !hasFittedBoundsRef.current &&
+      !centerOn &&
+      mapRef.current &&
+      (routes.length > 0 || activeGroup)
+    ) {
       fitToActiveRouteOrHikers();
       hasFittedBoundsRef.current = true;
     }
-  }, [routes, activeGroup, centerOn]);
+  }, [routes, activeGroup, centerOn, fitToActiveRouteOrHikers]);
 
-  // Switch base tile layer (OpenTopoMap / CyclOSM / OSM Standard)
   const handleLayerChange = (layerKey: string) => {
     if (!mapRef.current || currentLayerId === layerKey) return;
-    
+
     if (activeTileLayerRef.current) {
-      mapRef.current.removeLayer(activeTileLayerRef.current);
+      try {
+        mapRef.current.removeLayer(activeTileLayerRef.current);
+      } catch {
+        // ignore
+      }
     }
 
-    const newLayer = createTileLayer(layerKey as keyof typeof MAP_LAYERS);
-    newLayer.addTo(mapRef.current);
-    activeTileLayerRef.current = newLayer;
+    attachTileLayerWithFallback(mapRef.current, layerKey as keyof typeof MAP_LAYERS);
     setCurrentLayerId(layerKey);
     setShowLayerMenu(false);
   };
 
-  // Handle drawing routes on map
+  // Draw & update routes (including start/end markers when path changes)
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    
-    const activeRoutes = (routes || []).filter(r => !r.isArchived);
-    const currentRouteIds = new Set(activeRoutes.map(r => r.id));
 
-    // Remove route layers that are no longer in active routes (deleted or archived)
-    drawnRoutesRef.current.forEach((layer, id) => {
+    const activeRoutes = (routes || []).filter((r) => !r.isArchived);
+    const currentRouteIds = new Set(activeRoutes.map((r) => r.id));
+
+    drawnRoutesRef.current.forEach((bundle, id) => {
       if (!currentRouteIds.has(id)) {
-        if (layer instanceof L.LayerGroup) {
-          layer.clearLayers();
-        }
-        if (map.hasLayer(layer)) {
-          map.removeLayer(layer);
+        bundle.group.clearLayers();
+        if (map.hasLayer(bundle.group)) {
+          map.removeLayer(bundle.group);
         }
         drawnRoutesRef.current.delete(id);
       }
     });
 
     activeRoutes.forEach((route) => {
-       const isRouteInActiveGroup = activeGroup?.routeId === route.id;
-       const routeOptions = {
-         color: isRouteInActiveGroup ? 'hsl(var(--accent))' : 'hsl(var(--primary))',
-         weight: isRouteInActiveGroup ? 5 : 3,
-         opacity: isRouteInActiveGroup ? 0.9 : 0.6,
-       };
+      const cleanPath = sanitizePath(route.path);
+      if (cleanPath.length === 0) return;
 
-       // If route exists, update its style and path
-       if (drawnRoutesRef.current.has(route.id)) {
-         const layer = drawnRoutesRef.current.get(route.id);
-         if (layer instanceof L.Polyline) {
-            layer.setStyle(routeOptions);
-            if (route.path) layer.setLatLngs(route.path);
-         } else if (layer instanceof L.LayerGroup) {
-            layer.eachLayer(l => {
-              if (l instanceof L.Polyline) {
-                l.setStyle(routeOptions);
-                if (route.path) l.setLatLngs(route.path);
-              }
-            });
-         }
-       } else { // Otherwise, create the new route layer
-          if (route.path && route.path.length > 0) {
-            const routeLayers = L.layerGroup();
-            
-            const polyline = L.polyline(route.path, routeOptions);
-            routeLayers.addLayer(polyline);
+      const isRouteInActiveGroup = activeGroup?.routeId === route.id;
+      const routeOptions: L.PolylineOptions = {
+        color: isRouteInActiveGroup ? '#f59e0b' : '#10b981',
+        weight: isRouteInActiveGroup ? 5 : 3.5,
+        opacity: isRouteInActiveGroup ? 0.95 : 0.65,
+        lineCap: 'round',
+        lineJoin: 'round',
+      };
 
-            const startPopupContent = createStartPopupContent(route, setView);
-            const startMarker = L.marker(route.path[0], { icon: createStartIcon() }).bindPopup(startPopupContent);
-            routeLayers.addLayer(startMarker);
-              
-            if (route.path.length > 1) {
-              const endPopupContent = createEndPopupContent(route, mapRef);
-              const endMarker = L.marker(route.path[route.path.length - 1], { icon: createEndIcon() }).bindPopup(endPopupContent);
-              routeLayers.addLayer(endMarker);
-            }
-            
-            routeLayers.addTo(map);
-            drawnRoutesRef.current.set(route.id, routeLayers);
+      const existing = drawnRoutesRef.current.get(route.id);
+      if (existing) {
+        existing.polyline.setStyle(routeOptions);
+        existing.polyline.setLatLngs(cleanPath);
+        existing.startMarker.setLatLng(cleanPath[0]);
+        existing.startMarker.setPopupContent(createStartPopupContent(route, setView));
+
+        if (cleanPath.length > 1) {
+          const endPos = cleanPath[cleanPath.length - 1];
+          if (existing.endMarker) {
+            existing.endMarker.setLatLng(endPos);
+            existing.endMarker.setPopupContent(createEndPopupContent(route, mapRef));
+          } else {
+            const endMarker = L.marker(endPos, { icon: createEndIcon() }).bindPopup(
+              createEndPopupContent(route, mapRef)
+            );
+            existing.group.addLayer(endMarker);
+            existing.endMarker = endMarker;
           }
-       }
-    });
+        }
+      } else {
+        const routeLayers = L.layerGroup();
+        const polyline = L.polyline(cleanPath, routeOptions);
+        routeLayers.addLayer(polyline);
 
+        const startMarker = L.marker(cleanPath[0], {
+          icon: createStartIcon(),
+        }).bindPopup(createStartPopupContent(route, setView));
+        routeLayers.addLayer(startMarker);
+
+        let endMarker: L.Marker | undefined;
+        if (cleanPath.length > 1) {
+          endMarker = L.marker(cleanPath[cleanPath.length - 1], {
+            icon: createEndIcon(),
+          }).bindPopup(createEndPopupContent(route, mapRef));
+          routeLayers.addLayer(endMarker);
+        }
+
+        routeLayers.addTo(map);
+        drawnRoutesRef.current.set(route.id, {
+          group: routeLayers,
+          polyline,
+          startMarker,
+          endMarker,
+        });
+      }
+    });
   }, [routes, setView, activeGroup]);
 
-  // Handle drawing hikers on map
+  // Draw hikers & evaluate debounced geofence
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
-    
-    const activeHikers = activeGroup?.hikers || [];
-    const activeHikerIds = new Set(activeHikers.map(h => h.id));
 
-    // Remove markers for hikers no longer in the active group
+    const activeHikers = activeGroup?.hikers || [];
+    const activeHikerIds = new Set(activeHikers.map((h) => h.id));
+    const cleanActiveRoutePath = sanitizePath(activeRoute?.path);
+
     drawnHikersRef.current.forEach((layer, id) => {
-        if (!activeHikerIds.has(id)) {
-            if (hikerClusterGroupRef.current) {
-              hikerClusterGroupRef.current.removeLayer(layer);
-            } else if (map.hasLayer(layer)) {
-              map.removeLayer(layer);
-            }
-            drawnHikersRef.current.delete(id);
+      if (!activeHikerIds.has(id)) {
+        if (hikerClusterGroupRef.current) {
+          hikerClusterGroupRef.current.removeLayer(layer);
+        } else if (map.hasLayer(layer)) {
+          map.removeLayer(layer);
         }
+        drawnHikersRef.current.delete(id);
+      }
     });
 
-    const activeRoute = routes.find(r => r.id === activeGroup?.routeId);
+    activeHikers.forEach((hiker) => {
+      const coordsStr = hiker.coords;
+      const matches = coordsStr?.match(/[-+]?\d*\.?\d+/g);
+      if (matches && matches.length >= 2) {
+        const lat = parseFloat(matches[0]);
+        const lon = parseFloat(matches[1]);
 
-    // Add/update markers for hikers in the active group (with clustering)
-    activeHikers.forEach(hiker => {
-        const coordsStr = hiker.coords;
-        const matches = coordsStr.match(/[-+]?\d*\.?\d+/g);
-        if (matches && matches.length >= 2) {
-          const lat = parseFloat(matches[0]);
-          const lon = parseFloat(matches[1]);
+        if (isValidLatLng(lat, lon)) {
+          const position: [number, number] = [lat, lon];
 
-          if (!isNaN(lat) && !isNaN(lon)) {
-            const position: [number, number] = [lat, lon];
-
-            // Навигационный анализ (XTD + движение вспять)
-            let navInfo: { crossTrack?: any; direction?: any } | undefined;
-            if (activeRoute?.path && activeRoute.path.length > 0) {
-              const xtd = calculateCrossTrackDistance(position, activeRoute.path, 50);
-              let dir: any;
-              if (hiker.lastLocation?.heading !== undefined && activeRoute.path.length >= 2) {
-                const segIdx = Math.min(xtd.segmentIndex, activeRoute.path.length - 2);
-                const segBearing = calculateBearing(activeRoute.path[segIdx], activeRoute.path[segIdx + 1]);
-                dir = evaluateMovementDirection(hiker.lastLocation.heading, segBearing, hiker.lastLocation.speed ?? 0);
-              }
-              navInfo = { crossTrack: xtd, direction: dir };
+          let navInfo: { crossTrack?: any; direction?: any } | undefined;
+          if (cleanActiveRoutePath.length > 0) {
+            const xtd = calculateCrossTrackDistance(position, cleanActiveRoutePath, 50);
+            let dir: any;
+            if (
+              hiker.lastLocation?.heading !== undefined &&
+              cleanActiveRoutePath.length >= 2
+            ) {
+              const segIdx = Math.min(xtd.segmentIndex, cleanActiveRoutePath.length - 2);
+              const segBearing = calculateBearing(
+                cleanActiveRoutePath[segIdx],
+                cleanActiveRoutePath[segIdx + 1]
+              );
+              dir = evaluateMovementDirection(
+                hiker.lastLocation.heading,
+                segBearing,
+                hiker.lastLocation.speed ?? 0
+              );
             }
+            navInfo = { crossTrack: xtd, direction: dir };
+          }
 
-            const popupContent = createHikerPopupContent(hiker, activeGroup as Group, setView, navInfo);
+          const popupContent = createHikerPopupContent(
+            hiker,
+            activeGroup as Group,
+            setView,
+            navInfo
+          );
 
-            if (drawnHikersRef.current.has(hiker.id)) {
-                // Update existing marker
-                const marker = drawnHikersRef.current.get(hiker.id) as L.Marker;
-                marker.setLatLng(position);
-                marker.setPopupContent(popupContent);
+          if (drawnHikersRef.current.has(hiker.id)) {
+            const marker = drawnHikersRef.current.get(hiker.id) as L.Marker;
+            marker.setLatLng(position);
+            marker.setPopupContent(popupContent);
+          } else {
+            const marker = L.marker(position, { icon: HikerIcon }).bindPopup(
+              popupContent
+            );
+
+            if (hikerClusterGroupRef.current) {
+              hikerClusterGroupRef.current.addLayer(marker);
             } else {
-                // Create new marker
-                const marker = L.marker(position, { icon: HikerIcon })
-                    .bindPopup(popupContent);
-                
-                if (hikerClusterGroupRef.current) {
-                  hikerClusterGroupRef.current.addLayer(marker);
-                } else {
-                  marker.addTo(map);
-                }
-                drawnHikersRef.current.set(hiker.id, marker);
+              marker.addTo(map);
             }
+            drawnHikersRef.current.set(hiker.id, marker);
           }
         }
+      }
     });
 
-    // Handle Geofence Safe Radius (FR-002, UC-02) с подавлением ложных скачков (Debouncer)
-    const leaderHiker = activeHikers.find((h) => h.role === 'LEADER' || h.role === 'GUIDE') || activeHikers[0];
+    const leaderHiker =
+      activeHikers.find((h) => h.role === 'LEADER' || h.role === 'GUIDE') ||
+      activeHikers[0];
     const safeRadius = activeGroup?.safeRadiusMeters || 500;
     const breaches: DebouncedGeofenceEvaluation[] = [];
 
@@ -398,20 +586,19 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
         const leaderLat = parseFloat(leaderMatches[0]);
         const leaderLng = parseFloat(leaderMatches[1]);
 
-        if (!isNaN(leaderLat) && !isNaN(leaderLng)) {
-          // Check other hikers against leader position using debouncer
+        if (isValidLatLng(leaderLat, leaderLng)) {
           activeHikers.forEach((hiker) => {
             if (hiker.id !== leaderHiker.id && hiker.coords) {
               const hMatch = hiker.coords.match(/[-+]?\d*\.?\d+/g);
               if (hMatch && hMatch.length >= 2) {
                 const hLat = parseFloat(hMatch[0]);
                 const hLng = parseFloat(hMatch[1]);
-                if (!isNaN(hLat) && !isNaN(hLng)) {
+                if (isValidLatLng(hLat, hLng)) {
                   const evalRes = debouncerRef.current.evaluate(
                     hiker.id,
-                    { 
-                      latitude: hLat, 
-                      longitude: hLng, 
+                    {
+                      latitude: hLat,
+                      longitude: hLng,
                       name: hiker.name,
                       timestamp: hiker.lastLocation?.timestamp,
                     },
@@ -419,7 +606,6 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
                     safeRadius,
                     hiker.status === 'SOS'
                   );
-                  // Оповещение только при подтвержденном выходе из зоны
                   if (evalRes.status === 'BREACH' && evalRes.isConfirmed) {
                     breaches.push(evalRes);
                   }
@@ -428,7 +614,6 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
             }
           });
 
-          // Draw/update safe radius circle
           const circleColor = breaches.length > 0 ? '#ef4444' : '#10b981';
           if (safeRadiusCircleRef.current) {
             safeRadiusCircleRef.current.setLatLng([leaderLat, leaderLng]);
@@ -436,7 +621,7 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
             safeRadiusCircleRef.current.setStyle({
               color: circleColor,
               fillColor: circleColor,
-              fillOpacity: breaches.length > 0 ? 0.16 : 0.08,
+              fillOpacity: breaches.length > 0 ? 0.16 : 0.07,
               dashArray: '6, 6',
             });
           } else {
@@ -444,11 +629,11 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
               radius: safeRadius,
               color: circleColor,
               fillColor: circleColor,
-              fillOpacity: breaches.length > 0 ? 0.16 : 0.08,
+              fillOpacity: breaches.length > 0 ? 0.16 : 0.07,
               weight: 2,
               dashArray: '6, 6',
             })
-              .bindTooltip(`Геозона безопасности: ${safeRadius}м`, {
+              .bindTooltip(`Геозона безопасности: ${safeRadius} м`, {
                 permanent: false,
                 direction: 'top',
               })
@@ -457,32 +642,29 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
           }
         }
       }
-    } else {
-      if (safeRadiusCircleRef.current && map.hasLayer(safeRadiusCircleRef.current)) {
-        map.removeLayer(safeRadiusCircleRef.current);
-        safeRadiusCircleRef.current = null;
-      }
+    } else if (safeRadiusCircleRef.current && map.hasLayer(safeRadiusCircleRef.current)) {
+      map.removeLayer(safeRadiusCircleRef.current);
+      safeRadiusCircleRef.current = null;
     }
 
     setActiveGeofenceBreaches(breaches);
-  }, [activeGroup, setView]);
+  }, [activeGroup, activeRoute, setView]);
 
-
-  // Handle centering the map on a specific point
+  // Center map on target coordinates
   useEffect(() => {
-    if (mapRef.current && centerOn) {
-        mapRef.current.setView(centerOn, 13);
+    const cleanCenter = sanitizeLatLngTuple(centerOn);
+    if (mapRef.current && cleanCenter) {
+      mapRef.current.setView(cleanCenter, 13);
     }
   }, [centerOn]);
 
-  // Handle adding/removing overlays like search areas
+  // Manage search area polygon overlays
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const currentOverlayIds = new Set(mapOverlays.map(o => o.id));
+    const currentOverlayIds = new Set(mapOverlays.map((o) => o.id));
 
-    // Remove overlays that are no longer in the context
     overlayLayersRef.current.forEach((polygon, id) => {
       if (!currentOverlayIds.has(id)) {
         if (map.hasLayer(polygon)) {
@@ -499,32 +681,45 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
       }
     });
 
-    // Add new overlays from the context
-    mapOverlays.forEach(overlay => {
+    mapOverlays.forEach((overlay) => {
       if (!overlayLayersRef.current.has(overlay.id)) {
-        if (overlay.type === 'searchArea' && overlay.polygon.length > 0) {
-          const polygon = L.polygon(overlay.polygon, {
-            color: 'hsl(var(--accent))',
-            fillColor: 'hsl(var(--accent))',
-            fillOpacity: 0.25,
-            weight: 2,
+        const cleanPolygon = sanitizePath(overlay.polygon);
+        if (overlay.type === 'searchArea' && cleanPolygon.length >= 3) {
+          const polygon = L.polygon(cleanPolygon, {
+            color: '#f59e0b',
+            fillColor: '#f59e0b',
+            fillOpacity: 0.24,
+            weight: 2.5,
+            dashArray: '6, 4',
           });
-          
+
           const bounds = polygon.getBounds();
           if (bounds.isValid()) {
-            map.fitBounds(bounds, { padding: [50, 50] });
+            map.fitBounds(bounds, { padding: [56, 56] });
           }
 
-          // Interactive popup on the polygon
-          const popupContainer = L.DomUtil.create('div', 'p-1 space-y-2');
-          const title = L.DomUtil.create('div', 'font-bold text-sm text-foreground', popupContainer);
-          title.innerText = 'Зона поиска пропавшего туриста';
+          const popupContainer = L.DomUtil.create('div', 'p-1 space-y-2 min-w-[200px]');
+          const title = L.DomUtil.create(
+            'div',
+            'font-bold text-sm text-foreground',
+            popupContainer
+          );
+          title.textContent = 'Сектор поиска SAR';
 
-          const desc = L.DomUtil.create('div', 'text-xs text-muted-foreground', popupContainer);
-          desc.innerText = 'Сектор рассчитан на основе времени, скорости и рельефа.';
+          const desc = L.DomUtil.create(
+            'div',
+            'text-xs text-muted-foreground',
+            popupContainer
+          );
+          desc.textContent =
+            'Расчётный сектор по последней координате, рельефу и погодным факторам.';
 
-          const removeBtn = L.DomUtil.create('button', 'px-2 py-1 text-xs bg-destructive text-destructive-foreground rounded hover:bg-destructive/90 cursor-pointer w-full mt-1', popupContainer);
-          removeBtn.innerText = 'Удалить зону поиска';
+          const removeBtn = L.DomUtil.create(
+            'button',
+            'px-2.5 py-1.5 text-xs bg-destructive text-destructive-foreground font-semibold rounded-md hover:bg-destructive/90 cursor-pointer w-full mt-1',
+            popupContainer
+          );
+          removeBtn.textContent = 'Удалить сектор поиска';
           L.DomEvent.on(removeBtn, 'click', (e) => {
             L.DomEvent.stop(e);
             removeMapOverlay(overlay.id);
@@ -534,126 +729,163 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
           polygon.addTo(map);
           overlayLayersRef.current.set(overlay.id, polygon);
 
-          // Add clean control button
           const removeControl = createRemoveOverlayControl(overlay.id, removeMapOverlay);
           removeControl.addTo(map);
           overlayControlsRef.current.set(overlay.id, removeControl);
         }
       }
     });
-
-  }, [mapOverlays, removeMapOverlay, setView]);
+  }, [mapOverlays, removeMapOverlay]);
 
   return (
     <div className="relative h-full w-full isolate z-0">
       <div ref={mapContainerRef} className="h-full w-full z-0" />
 
-      {/* Floating Active Group & Security Indicator */}
+      {/* Floating Active Expedition HUD Card (Top-Left, clear of zoom controls) */}
       {activeGroup && (
-        <div 
-          className="absolute top-3 left-12 sm:top-4 sm:left-14 z-[1000] flex items-center gap-1.5 sm:gap-2 bg-card/90 backdrop-blur-md px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-lg border border-border shadow-md max-w-[calc(100vw-140px)] sm:max-w-none transition-all"
-          title={`Активная группа: ${activeGroup.name} (Безопасная зона: ${activeGroup.safeRadiusMeters || 500}м, E2EE активно)`}
+        <button
+          type="button"
+          onClick={() => setView('tracker')}
+          className="absolute top-3 left-14 sm:top-4 sm:left-16 z-[1000] flex items-center gap-2 bg-card hover:bg-card/95 px-3 py-2 rounded-xl border border-border shadow-xl max-w-[calc(100vw-160px)] sm:max-w-md transition-all text-left group cursor-pointer"
+          title={`Открыть трекер группы «${activeGroup.name}»`}
         >
-          <Users className="size-3.5 sm:size-4 text-primary shrink-0" />
-          <span 
-            className="text-xs font-semibold text-foreground truncate max-w-[120px] xs:max-w-[180px] sm:max-w-[280px] md:max-w-[400px]"
-            title={activeGroup.name}
-          >
-            {activeGroup.name}
-          </span>
-          <span className="text-muted-foreground/60 shrink-0 select-none">•</span>
-          <span 
-            className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-emerald-600 dark:text-emerald-400 font-medium shrink-0"
-            title="Сквозное E2EE-шифрование сообщений и координат активно"
-          >
-            <ShieldCheck className="size-3 sm:size-3.5 text-emerald-500" />
-            E2EE
-          </span>
-          <span className="text-muted-foreground/60 shrink-0 select-none">•</span>
-          <span 
-            className="inline-flex items-center gap-1 text-[10px] sm:text-[11px] text-primary font-medium shrink-0"
-            title={`Радиус геозоны безопасности группы: ${activeGroup.safeRadiusMeters || 500}м`}
-          >
-            <span className="hidden xs:inline">Зона:</span> {activeGroup.safeRadiusMeters || 500}м
-          </span>
-        </div>
+          <div className="size-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shrink-0">
+            <Users className="size-3.5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-foreground truncate">
+                {activeGroup.name}
+              </span>
+              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
+                <ShieldCheck className="size-3" />
+                E2EE
+              </span>
+            </div>
+            <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono tabular-nums">
+              <span>{activeGroup.hikers?.length || 0} уч.</span>
+              <span>•</span>
+              <span>Радиус {activeGroup.safeRadiusMeters || 500}м</span>
+              {activeRoute && (
+                <>
+                  <span className="hidden sm:inline">•</span>
+                  <span className="hidden sm:inline truncate max-w-[140px]">
+                    {activeRoute.distance}
+                  </span>
+                </>
+              )}
+            </div>
+          </div>
+        </button>
       )}
 
       {/* Geofence Breach Warning Banner */}
       {activeGeofenceBreaches.length > 0 && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[1000] flex items-center gap-2 bg-destructive/95 backdrop-blur-md text-destructive-foreground px-3.5 py-1.5 rounded-lg border border-destructive shadow-lg animate-pulse max-w-[90vw] sm:max-w-md">
-          <AlertTriangle className="size-4 shrink-0" />
+        <div
+          role="alert"
+          className="absolute top-16 left-1/2 -translate-x-1/2 z-[1000] flex items-center gap-2 bg-destructive text-destructive-foreground px-4 py-2 rounded-xl border border-destructive shadow-xl max-w-[92vw] sm:max-w-lg"
+        >
+          <AlertTriangle className="size-4 shrink-0 animate-pulse" />
           <span className="text-xs font-semibold truncate">
             {activeGeofenceBreaches[0].message}
           </span>
         </div>
       )}
 
-      {/* Floating Map Layers & Centering Control */}
+      {/* Floating Map Controls (Top-Right) */}
       <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-[1000] flex flex-col items-end gap-2">
-        <div className="flex items-center gap-1.5 sm:gap-2">
+        <div className="flex items-center gap-1.5">
+          <Button
+            variant="secondary"
+            size="icon"
+            onClick={handleLocateUser}
+            disabled={isLocating}
+            className="size-9 rounded-xl shadow-xl bg-card hover:bg-muted border border-border text-foreground"
+            title="Определить моё местоположение (GNSS)"
+          >
+            {isLocating ? (
+              <Loader2 className="size-4 animate-spin text-primary" />
+            ) : (
+              <Crosshair className="size-4 text-primary" />
+            )}
+            <span className="sr-only">Моё местоположение</span>
+          </Button>
+
           <Button
             variant="secondary"
             size="sm"
             onClick={fitToActiveRouteOrHikers}
-            className="shadow-md bg-card/90 backdrop-blur-sm border border-border gap-1.5 text-xs h-8 sm:h-9 px-2 sm:px-3"
-            title="Центрировать на группе или маршруте"
+            className="h-9 px-2.5 sm:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border border-border gap-1.5 text-xs font-semibold text-foreground"
+            title="Показать всю группу и активный маршрут"
           >
-            <Navigation className="size-3.5 sm:size-4 text-primary" />
-            <span className="hidden sm:inline font-medium">К маршруту</span>
+            <Navigation className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">К маршруту</span>
           </Button>
 
           <Button
             variant="secondary"
             size="sm"
-            onClick={() => setShowLayerMenu(!showLayerMenu)}
-            className="shadow-md bg-card/90 backdrop-blur-sm border border-border gap-1.5 sm:gap-2 text-xs h-8 sm:h-9 px-2 sm:px-3"
-            title="Выбрать стиль карты и рельеф"
-          >
-            <Layers className="size-3.5 sm:size-4 text-primary" />
-            <span className="hidden sm:inline font-medium">
-              {MAP_LAYERS[currentLayerId]?.name.split(' ')[0] || 'Слои карты'}
-            </span>
-            {MAP_LAYERS[currentLayerId]?.isTopographic && (
-              <Badge variant="outline" className="px-1 py-0 text-[9px] sm:text-[10px] bg-primary/10 text-primary border-primary/20">
-                DEM
-              </Badge>
+            onClick={() => setShowLayerMenu((v) => !v)}
+            className={cn(
+              'h-9 px-2.5 sm:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border gap-1.5 text-xs font-semibold text-foreground',
+              showLayerMenu ? 'border-primary ring-2 ring-primary/30' : 'border-border'
             )}
+            title="Переключить картографическую подложку"
+          >
+            <Layers className="size-3.5 text-primary" />
+            <span className="hidden sm:inline">
+              {MAP_LAYERS[currentLayerId]?.shortName || 'Слои'}
+            </span>
           </Button>
         </div>
 
         {showLayerMenu && (
-          <div className="w-[calc(100vw-24px)] max-w-xs sm:w-72 p-2.5 sm:p-3 rounded-lg shadow-xl bg-card/95 backdrop-blur-md border border-border space-y-2 animate-in fade-in slide-in-from-top-2 duration-200 right-0">
-            <div className="flex items-center justify-between pb-1 border-b border-border/50">
-              <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                <Mountain className="size-3.5 text-primary" />
-                Слой карты OpenStreetMap
+          <div className="w-[calc(100vw-24px)] max-w-xs sm:w-80 p-3 rounded-xl shadow-2xl bg-card border border-border space-y-2.5 animate-fade-in">
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                <Mountain className="size-4 text-primary" />
+                Картографические слои
               </span>
-              <span className="text-[10px] text-muted-foreground">Тропы & Рельеф</span>
+              <button
+                type="button"
+                onClick={() => setShowLayerMenu(false)}
+                className="p-1 rounded-md text-foreground/70 hover:text-foreground hover:bg-muted"
+                aria-label="Закрыть меню слоёв"
+              >
+                <X className="size-3.5" />
+              </button>
             </div>
 
             <div className="space-y-1.5">
-              {Object.values(MAP_LAYERS).map((layer, idx) => {
+              {Object.values(MAP_LAYERS).map((layer) => {
                 const isActive = currentLayerId === layer.id;
                 return (
                   <button
-                    key={`map-layer-btn-${layer.id}-${idx}`}
+                    key={layer.id}
+                    type="button"
                     onClick={() => handleLayerChange(layer.id)}
-                    className={`w-full text-left p-2 rounded-md transition-all text-xs flex flex-col gap-0.5 border ${
+                    className={cn(
+                      'w-full text-left p-2.5 rounded-lg transition-all text-xs flex flex-col gap-1 border cursor-pointer',
                       isActive
-                        ? 'bg-primary/15 border-primary/40 text-foreground font-medium'
-                        : 'bg-muted/40 hover:bg-muted/80 border-transparent text-muted-foreground hover:text-foreground'
-                    }`}
+                        ? 'bg-primary/15 border-primary/50 text-foreground shadow-sm'
+                        : 'bg-muted/80 hover:bg-muted border-border/60 text-foreground'
+                    )}
                   >
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold text-foreground text-xs">{layer.name}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-foreground flex items-center gap-1.5">
+                        {isActive && <Check className="size-3.5 text-primary shrink-0" />}
+                        {layer.name}
+                      </span>
                       {layer.isTopographic && (
-                        <Badge variant="secondary" className="text-[9px] py-0 px-1">
-                          Топо
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] py-0 px-1.5 font-mono bg-primary/15 text-primary border-primary/35 shrink-0"
+                        >
+                          DEM
                         </Badge>
                       )}
                     </div>
-                    <span className="text-[10px] text-muted-foreground leading-tight">
+                    <span className="text-[11px] text-foreground/85 leading-snug">
                       {layer.description}
                     </span>
                   </button>

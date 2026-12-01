@@ -1,23 +1,24 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ServerDbService } from '@/lib/server-db';
-import { enforceRateLimit, validateRequestBody, handleApiError, authenticateRequest } from '@/core/security/api-security';
+import { enforceRateLimit, validateRequestBody, handleApiError, authenticateRequest, isSafeImageUrl } from '@/core/security/api-security';
 import { PrivacyModeSchema } from '@/core/domain/schemas';
 import { z } from 'zod';
 
 const ProfileUpdateSchema = z.object({
-  id: z.string().optional(),
-  userId: z.string().optional(),
-  displayName: z.string().min(1).max(100).optional(),
-  name: z.string().min(1).max(100).optional(),
+  id: z.string().max(100).optional(),
+  userId: z.string().max(100).optional(),
+  displayName: z.string().max(100).optional(),
+  name: z.string().max(100).optional(),
+  email: z.string().max(150).optional(),
   phone: z.string().max(30).optional(),
   emergencyContact: z.string().max(100).optional(),
   experienceLevel: z.enum(['Beginner', 'Intermediate', 'Advanced', 'Expert']).optional(),
   privacyMode: PrivacyModeSchema.optional(),
   role: z.enum(['hiker', 'guide', 'rescuer', 'admin']).optional(),
-  publicKey: z.string().optional(),
-  keyFingerprint: z.string().optional(),
-  avatar: z.string().optional(),
-  avatarUrl: z.string().optional(),
+  publicKey: z.string().max(512).optional(),
+  keyFingerprint: z.string().max(64).optional(),
+  avatar: z.string().optional().refine((val) => isSafeImageUrl(val), 'Недопустимый URL аватара'),
+  avatarUrl: z.string().optional().refine((val) => isSafeImageUrl(val), 'Недопустимый URL аватара'),
   bio: z.string().max(500).optional(),
 });
 
@@ -33,9 +34,6 @@ export async function GET(req: NextRequest) {
     const requestedUserId = (searchParams.get('userId') || auth.user.uid || 'default_user').trim().slice(0, 100);
     const profile = ServerDbService.getProfile(requestedUserId);
 
-    // Privacy & PII protection:
-    // Only return phone and emergencyContact if the user is viewing their own profile
-    // or if the requester has rescuer or admin privileges.
     const isOwner = auth.user.uid === requestedUserId || auth.user.uid === profile.userId;
     const hasElevatedPrivilege = auth.user.role === 'rescuer' || auth.user.role === 'admin';
 
@@ -74,10 +72,10 @@ export async function POST(req: NextRequest) {
     }
 
     const body = validation.data;
-    const targetUserId = (body.userId || body.id || auth.user.uid || 'default_user').trim().slice(0, 100);
+    const targetUserId = (body.userId || body.id || auth.user.uid).trim().slice(0, 100);
 
-    // IDOR protection: only owner or admin can update a profile
-    const isOwner = auth.user.uid === targetUserId || targetUserId === 'default_user' || targetUserId.length === 0;
+    // IDOR protection: only the authenticated owner or admin can update a profile
+    const isOwner = auth.user.uid === targetUserId;
     const isAdmin = auth.user.role === 'admin';
 
     if (!isOwner && !isAdmin) {

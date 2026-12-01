@@ -1,10 +1,27 @@
 'use client';
 
-import { createContext, useState, useContext, ReactNode, useEffect, useCallback } from 'react';
+import {
+  createContext,
+  useState,
+  useContext,
+  ReactNode,
+  useEffect,
+  useCallback,
+  useRef,
+} from 'react';
 import { useGroups } from '@/entities/group';
 import { useHikerDataSimulation } from '@/entities/hiker';
 import { useRoutes } from '@/entities/route';
 import { Rbac } from '@/core/security/rbac-service';
+import { AuditLogger } from '@/core/transport/audit-logger';
+import {
+  safeStorageGet,
+  safeStorageSet,
+  safeStorageRemove,
+  safeStorageReadJson,
+  safeStorageWriteJson,
+} from '@/shared/lib/resilient-storage';
+import { resilientFetch, safeParseJson } from '@/shared/lib/resilient-fetch';
 
 export type View =
   | 'map'
@@ -57,6 +74,11 @@ type AppContextType = {
   updateUserProfile: (data: Partial<AppUserProfile>) => void;
 };
 
+const PROFILE_STORAGE_KEY = 'treeline_user_profile';
+const AVATAR_STORAGE_KEY = 'treeline_user_avatar';
+const PENDING_PROFILE_SYNC_KEY = 'treeline_pending_profile_sync';
+const CHUNK_RELOAD_GUARD_KEY = 'treeline_chunk_reload_ts';
+
 const defaultProfile: AppUserProfile = {
   displayName: '',
   email: '',
@@ -67,83 +89,288 @@ const defaultProfile: AppUserProfile = {
   bio: '',
 };
 
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function isChunkLoadFailure(reason: unknown): boolean {
+  const msg =
+    typeof reason === 'string'
+      ? reason
+      : reason && typeof reason === 'object' && 'message' in reason
+      ? String((reason as { message?: unknown }).message ?? '')
+      : '';
+  const name =
+    reason && typeof reason === 'object' && 'name' in reason
+      ? String((reason as { name?: unknown }).name ?? '')
+      : '';
+  return (
+    name === 'ChunkLoadError' ||
+    msg.includes('ChunkLoadError') ||
+    msg.includes('Loading chunk') ||
+    msg.includes('Failed to fetch dynamically imported module')
+  );
+}
+
+function attemptSafeChunkReload(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const lastReload = Number(window.sessionStorage?.getItem(CHUNK_RELOAD_GUARD_KEY) || '0');
+    // Prevent reload loops: allow at most 1 automatic recovery reload per 30 seconds
+    if (Date.now() - lastReload > 30_000) {
+      window.sessionStorage?.setItem(CHUNK_RELOAD_GUARD_KEY, String(Date.now()));
+      window.location.reload();
+    }
+  } catch {
+    // ignore storage/reload restrictions
+  }
+}
+
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [activeView, setActiveView] = useState<View>('map');
   const [viewProps, setViewProps] = useState<Record<string, unknown>>({});
   const [mapOverlays, setMapOverlays] = useState<MapOverlay[]>([]);
-  
+
   const [userProfile, setUserProfile] = useState<AppUserProfile>(defaultProfile);
+  const syncingProfileRef = useRef(false);
 
   const simulatedHikers = useHikerDataSimulation();
   const groupsHook = useGroups();
   const routesHook = useRoutes();
   const { updateGroupsWithSimulatedData } = groupsHook;
 
-  // Load and sync user profile from localStorage and API
+  const loadLocalProfile = useCallback(() => {
+    const parsed = safeStorageReadJson<Record<string, unknown> | null>(
+      PROFILE_STORAGE_KEY,
+      null,
+      (v): v is Record<string, unknown> | null => v === null || isPlainRecord(v)
+    );
+    const savedAvatar = safeStorageGet(AVATAR_STORAGE_KEY);
+
+    if (parsed) {
+      setUserProfile((prev) => ({
+        ...prev,
+        displayName: typeof parsed.displayName === 'string' ? parsed.displayName : prev.displayName,
+        email: typeof parsed.email === 'string' ? parsed.email : prev.email,
+        phone: typeof parsed.phone === 'string' ? parsed.phone : prev.phone,
+        emergencyContact:
+          typeof parsed.emergencyContact === 'string'
+            ? parsed.emergencyContact
+            : prev.emergencyContact,
+        experienceLevel:
+          parsed.experienceLevel === 'Beginner' ||
+          parsed.experienceLevel === 'Intermediate' ||
+          parsed.experienceLevel === 'Advanced' ||
+          parsed.experienceLevel === 'Expert'
+            ? parsed.experienceLevel
+            : prev.experienceLevel,
+        bio: typeof parsed.bio === 'string' ? parsed.bio : prev.bio,
+        avatarUrl:
+          savedAvatar ||
+          (typeof parsed.avatarUrl === 'string' ? parsed.avatarUrl : '') ||
+          prev.avatarUrl,
+      }));
+    } else if (savedAvatar) {
+      setUserProfile((prev) => ({ ...prev, avatarUrl: savedAvatar }));
+    }
+  }, []);
+
+  const flushPendingProfileSync = useCallback(async () => {
+    if (typeof window === 'undefined' || syncingProfileRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const pending = safeStorageReadJson<Partial<AppUserProfile> | null>(
+      PENDING_PROFILE_SYNC_KEY,
+      null,
+      (v): v is Partial<AppUserProfile> | null => v === null || isPlainRecord(v)
+    );
+    if (!pending || Object.keys(pending).length === 0) return;
+
+    syncingProfileRef.current = true;
+    try {
+      const res = await resilientFetch('/api/profile', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...Rbac.getAuthHeaders(),
+        },
+        body: JSON.stringify(pending),
+        timeoutMs: 6000,
+        retries: 1,
+      });
+      if (res.ok) {
+        safeStorageRemove(PENDING_PROFILE_SYNC_KEY);
+      }
+    } catch {
+      // Keep pending sync queued for next online event
+    } finally {
+      syncingProfileRef.current = false;
+    }
+  }, []);
+
+  // Load and sync user profile from resilient storage and API
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('treeline_user_profile');
-        const savedAvatar = localStorage.getItem('treeline_user_avatar');
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          setUserProfile((prev) => ({
-            ...prev,
-            ...parsed,
-            avatarUrl: savedAvatar || parsed.avatarUrl || prev.avatarUrl,
-          }));
-        } else if (savedAvatar) {
-          setUserProfile((prev) => ({ ...prev, avatarUrl: savedAvatar }));
-        }
-      } catch (e) {
-        console.error('Failed to load profile from localStorage:', e);
-      }
+      loadLocalProfile();
     }
 
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const headers = typeof window !== 'undefined' ? Rbac.getAuthHeaders() : {};
-    fetch('/api/profile', { headers })
-      .then((res) => res.json())
-      .then((json) => {
-        if (json.success && json.data) {
+
+    resilientFetch('/api/profile', {
+      headers,
+      timeoutMs: 5000,
+      retries: 1,
+      signal: controller?.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const json = await safeParseJson<{ success?: boolean; data?: Partial<AppUserProfile> }>(
+          res,
+          {}
+        );
+        if (json.success && json.data && isPlainRecord(json.data)) {
           setUserProfile((prev) => ({
             ...prev,
-            displayName: json.data.displayName || prev.displayName,
-            email: json.data.email || prev.email,
-            avatarUrl: json.data.avatarUrl || prev.avatarUrl,
-            phone: json.data.phone || prev.phone,
-            emergencyContact: json.data.emergencyContact || prev.emergencyContact,
-            experienceLevel: json.data.experienceLevel || prev.experienceLevel,
-            bio: json.data.bio || prev.bio,
+            displayName: json.data?.displayName || prev.displayName,
+            email: json.data?.email || prev.email,
+            avatarUrl: json.data?.avatarUrl || prev.avatarUrl,
+            phone: json.data?.phone || prev.phone,
+            emergencyContact: json.data?.emergencyContact || prev.emergencyContact,
+            experienceLevel: json.data?.experienceLevel || prev.experienceLevel,
+            bio: json.data?.bio || prev.bio,
           }));
         }
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        // Offline or cancelled -> local profile remains active
+      });
+
+    flushPendingProfileSync();
+
+    return () => {
+      controller?.abort();
+    };
+  }, [loadLocalProfile, flushPendingProfileSync]);
+
+  // Global runtime fault tolerance: cross-tab sync, reconnect flush, and unhandled rejection guard
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleStorageChange = (event: StorageEvent) => {
+      if (event.key === PROFILE_STORAGE_KEY || event.key === AVATAR_STORAGE_KEY) {
+        loadLocalProfile();
+      }
+    };
+
+    const handleOnline = () => {
+      flushPendingProfileSync();
+    };
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const reason = event.reason;
+      const name =
+        reason && typeof reason === 'object' && 'name' in reason
+          ? String((reason as { name?: unknown }).name)
+          : '';
+      if (name === 'AbortError' || name === 'TimeoutError') {
+        event.preventDefault();
+        return;
+      }
+
+      if (isChunkLoadFailure(reason)) {
+        event.preventDefault();
+        AuditLogger.log(
+          'TRANSPORT',
+          '[ВОССТАНОВЛЕНИЕ] Обнаружен сбой загрузки модуля (ChunkLoadError) — выполняется безопасное обновление'
+        );
+        attemptSafeChunkReload();
+        return;
+      }
+
+      const message =
+        reason instanceof Error ? reason.message : typeof reason === 'string' ? reason : 'Неизвестная асинхронная ошибка';
+      AuditLogger.log('TRANSPORT', `[ЗАЩИТА] Перехвачена необработанная ошибка: ${message}`);
+    };
+
+    const handleWindowError = (event: ErrorEvent) => {
+      const msg = event.message || '';
+      if (msg.includes('ResizeObserver loop')) {
+        return;
+      }
+      if (isChunkLoadFailure(event.error || msg)) {
+        AuditLogger.log(
+          'TRANSPORT',
+          '[ВОССТАНОВЛЕНИЕ] Сбой загрузки ресурса интерфейса — перезагрузка модуля'
+        );
+        attemptSafeChunkReload();
+      }
+    };
+
+    window.addEventListener('storage', handleStorageChange);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('unhandledrejection', handleUnhandledRejection);
+    window.addEventListener('error', handleWindowError);
+
+    return () => {
+      window.removeEventListener('storage', handleStorageChange);
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('unhandledrejection', handleUnhandledRejection);
+      window.removeEventListener('error', handleWindowError);
+    };
+  }, [loadLocalProfile, flushPendingProfileSync]);
 
   const updateUserProfile = useCallback((data: Partial<AppUserProfile>) => {
     setUserProfile((prev) => {
       const updated = { ...prev, ...data };
       if (typeof window !== 'undefined') {
-        localStorage.setItem('treeline_user_profile', JSON.stringify(updated));
-        if (updated.avatarUrl) {
-          localStorage.setItem('treeline_user_avatar', updated.avatarUrl);
+        const { avatarUrl, ...profileWithoutAvatar } = updated;
+        safeStorageWriteJson(PROFILE_STORAGE_KEY, profileWithoutAvatar);
+        if (avatarUrl) {
+          safeStorageSet(AVATAR_STORAGE_KEY, avatarUrl);
+        } else {
+          safeStorageRemove(AVATAR_STORAGE_KEY);
         }
       }
       return updated;
     });
+
+    const queuePendingSync = () => {
+      const existing = safeStorageReadJson<Partial<AppUserProfile>>(
+        PENDING_PROFILE_SYNC_KEY,
+        {},
+        (v): v is Partial<AppUserProfile> => isPlainRecord(v)
+      );
+      safeStorageWriteJson(PENDING_PROFILE_SYNC_KEY, { ...existing, ...data });
+    };
+
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      queuePendingSync();
+      return;
+    }
 
     const headers = {
       'Content-Type': 'application/json',
       ...(typeof window !== 'undefined' ? Rbac.getAuthHeaders() : {}),
     };
 
-    fetch('/api/profile', {
+    resilientFetch('/api/profile', {
       method: 'POST',
       headers,
       body: JSON.stringify(data),
-    }).catch((err) => console.warn('Profile sync error:', err));
+      timeoutMs: 6000,
+      retries: 1,
+    })
+      .then((res) => {
+        if (!res.ok && res.status >= 500) {
+          queuePendingSync();
+        }
+      })
+      .catch(() => {
+        queuePendingSync();
+      });
   }, []);
 
   useEffect(() => {
@@ -170,7 +397,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const setActiveGroupId = (id: string | undefined) => {
     setActiveGroupIdState(id);
   };
-  
+
   const addMapOverlay = (overlay: MapOverlay) => {
     setMapOverlays((overlays) => [...overlays.filter((o) => o.id !== overlay.id), overlay]);
   };
@@ -209,11 +436,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     updateUserProfile,
   };
 
-  return (
-    <AppContext.Provider value={contextValue}>
-      {children}
-    </AppContext.Provider>
-  );
+  return <AppContext.Provider value={contextValue}>{children}</AppContext.Provider>;
 };
 
 export const useAppContext = () => {

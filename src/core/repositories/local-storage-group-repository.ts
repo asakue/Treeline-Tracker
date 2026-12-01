@@ -1,25 +1,20 @@
 /**
  * @fileoverview LocalStorage & Server-Synched Implementation of IGroupRepository
- * Ensures resilient offline-first persistence of user-created groups and members.
+ * Ensures resilient offline-first persistence of user-created groups and members,
+ * with quota protection, corrupted-entry recovery, and store-and-forward queue sync.
  */
 
 import type { IGroupRepository } from './interfaces';
 import type { Group, Member, LocationUpdate } from '../domain/types';
 import { GroupSchema } from '../domain/schemas';
 import { Rbac } from '../security/rbac-service';
+import {
+  safeStorageGet,
+  safeStorageWriteJson,
+} from '@/shared/lib/resilient-storage';
+import { resilientFetch, safeParseJson, toApiUrl } from '@/shared/lib/resilient-fetch';
 
 const STORAGE_KEY = 'hiker_groups_data';
-
-function toApiUrl(path: string): string {
-  if (typeof window !== 'undefined' && window.location?.origin && window.location.origin !== 'null') {
-    try {
-      return new URL(path, window.location.origin).toString();
-    } catch {
-      // fallback
-    }
-  }
-  return path.startsWith('http') ? path : `http://localhost:3000${path}`;
-}
 
 function getAuthHeaders(extra: Record<string, string> = {}): Record<string, string> {
   return {
@@ -28,9 +23,39 @@ function getAuthHeaders(extra: Record<string, string> = {}): Record<string, stri
   };
 }
 
+function isVitestEnv(): boolean {
+  return typeof process !== 'undefined' && Boolean(process.env?.VITEST);
+}
+
+function sanitizeGroupsList(raw: unknown): Group[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is Group => {
+    if (!item || typeof item !== 'object') return false;
+    const g = item as Partial<Group>;
+    return typeof g.id === 'string' && g.id.length > 0 && typeof g.name === 'string' && Array.isArray(g.hikers);
+  });
+}
+
+function enqueueGroupSyncFallback(
+  action: 'POST' | 'PUT' | 'DELETE',
+  payload: { id?: string; group?: Group }
+): void {
+  if (isVitestEnv()) return;
+  import('@/core/transport')
+    .then(({ TransportManager }) => {
+      TransportManager.sendPacket({
+        type: 'GROUP_SYNC',
+        priority: 'HIGH',
+        timestamp: Date.now(),
+        payload: { action, ...payload },
+      }).catch(() => {});
+    })
+    .catch(() => {});
+}
+
 export class LocalStorageGroupRepository implements IGroupRepository {
   private isClient(): boolean {
-    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+    return typeof window !== 'undefined';
   }
 
   async getGroups(): Promise<Group[]> {
@@ -39,25 +64,27 @@ export class LocalStorageGroupRepository implements IGroupRepository {
     }
 
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = safeStorageGet(STORAGE_KEY);
       if (raw !== null) {
-        const parsed = JSON.parse(raw);
+        const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          return parsed as Group[];
+          return sanitizeGroupsList(parsed);
         }
       }
 
       // Try fetching from server API if local is empty
       try {
-        const res = await fetch(toApiUrl('/api/groups'), {
+        const res = await resilientFetch(toApiUrl('/api/groups'), {
           headers: getAuthHeaders(),
-          signal: typeof AbortSignal !== 'undefined' && 'timeout' in AbortSignal ? AbortSignal.timeout(2000) : undefined,
+          timeoutMs: 2500,
+          retries: 1,
         });
         if (res.ok) {
-          const json = await res.json();
+          const json = await safeParseJson<{ success?: boolean; data?: unknown }>(res, {});
           if (json.success && Array.isArray(json.data)) {
-            this.save(json.data);
-            return json.data;
+            const sanitized = sanitizeGroupsList(json.data);
+            this.save(sanitized);
+            return sanitized;
           }
         }
       } catch {
@@ -66,7 +93,7 @@ export class LocalStorageGroupRepository implements IGroupRepository {
 
       return [];
     } catch (err) {
-      console.warn('Failed to parse groups from localStorage:', err);
+      console.warn('Failed to parse groups from storage, recovering with empty list:', err);
       return [];
     }
   }
@@ -79,16 +106,25 @@ export class LocalStorageGroupRepository implements IGroupRepository {
   async createGroup(group: Group): Promise<Group> {
     const validated = GroupSchema.parse(group);
     const groups = await this.getGroups();
-    const updated = [...groups, validated];
+    const updated = [...groups.filter((g) => g.id !== validated.id), validated];
     this.save(updated);
 
-    // Sync to server in background
     if (this.isClient()) {
-      fetch(toApiUrl('/api/groups'), {
+      resilientFetch(toApiUrl('/api/groups'), {
         method: 'POST',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(validated),
-      }).catch((e) => console.warn('Failed to sync group to server:', e));
+        timeoutMs: 5000,
+        retries: 1,
+      })
+        .then((res) => {
+          if (!res.ok && res.status >= 500) {
+            enqueueGroupSyncFallback('POST', { group: validated });
+          }
+        })
+        .catch(() => {
+          enqueueGroupSyncFallback('POST', { group: validated });
+        });
     }
 
     return validated;
@@ -100,7 +136,6 @@ export class LocalStorageGroupRepository implements IGroupRepository {
     const index = groups.findIndex((g) => g.id === validated.id);
 
     if (index === -1) {
-      // If not found, add it
       const updated = [...groups, validated];
       this.save(updated);
       return validated;
@@ -120,21 +155,32 @@ export class LocalStorageGroupRepository implements IGroupRepository {
     updated[index] = withOcc;
     this.save(updated);
 
-    // Sync to server
     if (this.isClient()) {
-      fetch(toApiUrl('/api/groups'), {
+      resilientFetch(toApiUrl('/api/groups'), {
         method: 'PUT',
         headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify(withOcc),
-      }).catch((e) => console.warn('Failed to sync group update to server:', e));
+        timeoutMs: 5000,
+        retries: 1,
+      })
+        .then((res) => {
+          if (!res.ok && res.status >= 500) {
+            enqueueGroupSyncFallback('PUT', { group: withOcc });
+          }
+        })
+        .catch(() => {
+          enqueueGroupSyncFallback('PUT', { group: withOcc });
+        });
     }
 
-    import('@/core/transport').then(({ AuditLogger }) => {
-      AuditLogger.log(
-        'OCC',
-        `[OCC] Группа "${withOcc.name}" успешно обновлена: версия v${currentVersion} -> v${nextVersion}`
-      );
-    });
+    import('@/core/transport')
+      .then(({ AuditLogger }) => {
+        AuditLogger.log(
+          'OCC',
+          `[OCC] Группа "${withOcc.name}" успешно обновлена: версия v${currentVersion} -> v${nextVersion}`
+        );
+      })
+      .catch(() => {});
 
     return withOcc;
   }
@@ -145,12 +191,21 @@ export class LocalStorageGroupRepository implements IGroupRepository {
     if (filtered.length === groups.length) return false;
     this.save(filtered);
 
-    // Sync deletion to server
     if (this.isClient()) {
-      fetch(toApiUrl(`/api/groups?id=${encodeURIComponent(id)}`), {
+      resilientFetch(toApiUrl(`/api/groups?id=${encodeURIComponent(id)}`), {
         method: 'DELETE',
         headers: getAuthHeaders(),
-      }).catch((e) => console.warn('Failed to sync group deletion to server:', e));
+        timeoutMs: 5000,
+        retries: 1,
+      })
+        .then((res) => {
+          if (!res.ok && res.status >= 500) {
+            enqueueGroupSyncFallback('DELETE', { id });
+          }
+        })
+        .catch(() => {
+          enqueueGroupSyncFallback('DELETE', { id });
+        });
     }
 
     return true;
@@ -232,11 +287,14 @@ export class LocalStorageGroupRepository implements IGroupRepository {
 
   private save(groups: Group[]): void {
     if (!this.isClient()) return;
+    const res = safeStorageWriteJson(STORAGE_KEY, groups);
+    if (!res.ok) {
+      console.warn('Groups saved in fallback memory due to storage quota limit.');
+    }
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(groups));
       window.dispatchEvent(new Event('hiker_groups_updated'));
-    } catch (err) {
-      console.error('Failed to save groups to localStorage:', err);
+    } catch {
+      // ignore event dispatch errors in restricted contexts
     }
   }
 }

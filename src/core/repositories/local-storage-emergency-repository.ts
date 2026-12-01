@@ -1,17 +1,25 @@
 /**
  * @fileoverview LocalStorage Implementation of IEmergencyRepository
- * Manages SOS and emergency events with persistence and acknowledgment tracking.
+ * Manages SOS and emergency events with quota-resilient persistence and corruption recovery.
  */
 
 import type { IEmergencyRepository } from './interfaces';
 import type { EmergencyEvent } from '../domain/types';
 import { EmergencyEventSchema } from '../domain/schemas';
+import {
+  safeStorageReadJson,
+  safeStorageWriteJson,
+} from '@/shared/lib/resilient-storage';
 
 const EMERGENCY_STORAGE_KEY = 'hiker_emergency_events';
 
+function isEmergencyArray(value: unknown): value is EmergencyEvent[] {
+  return Array.isArray(value);
+}
+
 export class LocalStorageEmergencyRepository implements IEmergencyRepository {
   private isClient(): boolean {
-    return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+    return typeof window !== 'undefined';
   }
 
   async getActiveEvents(): Promise<EmergencyEvent[]> {
@@ -27,7 +35,7 @@ export class LocalStorageEmergencyRepository implements IEmergencyRepository {
   async createEvent(event: EmergencyEvent): Promise<EmergencyEvent> {
     const validated = EmergencyEventSchema.parse(event);
     const all = await this.getAllEvents();
-    const updated = [validated, ...all];
+    const updated = [validated, ...all.filter((e) => e.id !== validated.id)];
     this.save(updated);
     return validated;
   }
@@ -37,7 +45,8 @@ export class LocalStorageEmergencyRepository implements IEmergencyRepository {
     const event = all.find((e) => e.id === eventId);
     if (!event) throw new Error(`Emergency event ${eventId} not found`);
 
-    const updatedAcks = Array.from(new Set([...event.acknowledgedBy, acknowledgedByHikerId]));
+    const existingAcks = Array.isArray(event.acknowledgedBy) ? event.acknowledgedBy : [];
+    const updatedAcks = Array.from(new Set([...existingAcks, acknowledgedByHikerId]));
     const updatedEvent: EmergencyEvent = {
       ...event,
       status: 'ACKNOWLEDGED',
@@ -66,24 +75,24 @@ export class LocalStorageEmergencyRepository implements IEmergencyRepository {
 
   async getAllEvents(): Promise<EmergencyEvent[]> {
     if (!this.isClient()) return [];
-    try {
-      const raw = localStorage.getItem(EMERGENCY_STORAGE_KEY);
-      if (!raw) return [];
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed as EmergencyEvent[];
-      return [];
-    } catch {
-      return [];
-    }
+    const raw = safeStorageReadJson<EmergencyEvent[]>(
+      EMERGENCY_STORAGE_KEY,
+      [],
+      isEmergencyArray
+    );
+    return raw.filter((item): item is EmergencyEvent => {
+      if (!item || typeof item !== 'object') return false;
+      return typeof item.id === 'string' && typeof item.status === 'string';
+    });
   }
 
   private save(events: EmergencyEvent[]): void {
     if (!this.isClient()) return;
+    safeStorageWriteJson(EMERGENCY_STORAGE_KEY, events);
     try {
-      localStorage.setItem(EMERGENCY_STORAGE_KEY, JSON.stringify(events));
       window.dispatchEvent(new Event('hiker_emergency_updated'));
-    } catch (err) {
-      console.error('Failed to save emergency events:', err);
+    } catch {
+      // ignore
     }
   }
 }

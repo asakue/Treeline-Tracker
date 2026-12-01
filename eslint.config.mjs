@@ -1,17 +1,30 @@
-import nextPlugin from "@next/eslint-plugin-next";
-import reactPlugin from "eslint-plugin-react";
-import hooksPlugin from "eslint-plugin-react-hooks";
+import { createRequire } from "module";
+import { dirname } from "path";
+import { FlatCompat } from "@eslint/eslintrc";
 
-export default [
+const require = createRequire(import.meta.url);
+const nextConfigDir = dirname(require.resolve("eslint-config-next/package.json"));
+
+const compat = new FlatCompat({
+  baseDirectory: nextConfigDir,
+  resolvePluginsRelativeTo: nextConfigDir,
+});
+
+const eslintConfig = [
   {
-    plugins: {
-      "@next/next": nextPlugin,
-      "react": reactPlugin,
-      "react-hooks": hooksPlugin,
-    },
-    rules: {
-      ...nextPlugin.configs.recommended.rules,
-      ...nextPlugin.configs["core-web-vitals"].rules,
-    },
+    ignores: [
+      ".next/**",
+      "node_modules/**",
+      "backend/**",
+      "packages/**",
+      "dist/**",
+      "out/**",
+      "public/**",
+      "coverage/**",
+      "tests/**",
+    ],
   },
+  ...compat.extends("next/core-web-vitals"),
 ];
+
+export default eslintConfig;

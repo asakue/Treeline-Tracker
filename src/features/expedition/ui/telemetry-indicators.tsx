@@ -6,9 +6,8 @@ import {
   CloudOff,
   Battery,
   BatteryCharging,
-  Navigation,
+  Satellite,
 } from 'lucide-react';
-import { Badge } from '@/shared/ui/badge';
 import { cn } from '@/shared/lib/utils';
 import type { TransportStatus } from '@/core/transport/interfaces';
 
@@ -27,86 +26,91 @@ export function TelemetryIndicators({
   batteryLevel,
   isCharging,
 }: TelemetryIndicatorsProps) {
-  const getChannelBadge = () => {
+  const renderChannelStatus = () => {
     switch (transportStatus.activeChannel) {
       case 'INTERNET':
         return (
-          <Badge
-            variant="outline"
-            className="gap-1 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30 text-xs py-0.5 px-2"
-          >
-            <Wifi className="size-3 text-emerald-500 shrink-0" />
-            <span className="font-semibold">ИНТЕРНЕТ</span>
-          </Badge>
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 border border-emerald-500/25 px-2 py-1 text-[11px] font-semibold tracking-wide text-emerald-600 dark:text-emerald-400">
+            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            <Wifi className="size-3 shrink-0" />
+            <span className="hidden xs:inline">ОНЛАЙН</span>
+          </div>
         );
       case 'MESH_CORE':
         return (
-          <Badge
-            variant="outline"
-            className="gap-1 bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30 text-xs py-0.5 px-2"
-          >
-            <Radio className="size-3 text-blue-500 shrink-0" />
-            <span className="font-semibold">MESH-CORE</span>
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-sky-500/15 border border-sky-500/25 px-2 py-1 text-[11px] font-semibold tracking-wide text-sky-600 dark:text-sky-400">
+            <span className="size-1.5 rounded-full bg-sky-500 animate-pulse" />
+            <Radio className="size-3 shrink-0" />
+            <span>MESH</span>
             {transportStatus.meshSignalDbm && (
-              <span className="text-[10px] opacity-80 font-mono">
+              <span className="font-mono text-[10px] opacity-80 tabular-nums hidden sm:inline">
                 {transportStatus.meshSignalDbm} dBm
               </span>
             )}
-          </Badge>
+          </div>
         );
       case 'OFFLINE_QUEUE':
       default:
         return (
-          <Badge
-            variant="outline"
-            className="gap-1 bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/30 text-xs py-0.5 px-2"
-          >
-            <CloudOff className="size-3 text-amber-500 shrink-0" />
-            <span className="font-semibold">ОФЛАЙН</span>
+          <div className="inline-flex items-center gap-1.5 rounded-md bg-amber-500/15 border border-amber-500/30 px-2 py-1 text-[11px] font-semibold tracking-wide text-amber-700 dark:text-amber-300">
+            <CloudOff className="size-3 shrink-0" />
+            <span>ОФЛАЙН</span>
             {transportStatus.queuedCount > 0 && (
-              <span className="text-[10px] font-bold">
+              <span className="font-mono text-[10px] font-bold tabular-nums">
                 ({transportStatus.queuedCount})
               </span>
             )}
-          </Badge>
+          </div>
         );
     }
   };
 
   return (
-    <div className="flex items-center gap-2 sm:gap-4 text-xs text-muted-foreground shrink-0">
-      {/* Active Channel Badge */}
-      <div className="flex items-center gap-1.5" title="Текущий активный канал связи Treeline">
-        {getChannelBadge()}
+    <div className="flex items-center gap-2 sm:gap-3 text-xs text-muted-foreground shrink-0">
+      {/* Active Transport Channel */}
+      <div
+        className="flex items-center"
+        title="Активный канал связи: Интернет / LoRa Mesh / Офлайн-буфер"
+      >
+        {renderChannelStatus()}
       </div>
 
-      {/* GPS satellite lock */}
+      <div className="h-4 w-px bg-border hidden sm:block" />
+
+      {/* GNSS / GPS Accuracy */}
       <div
-        className="flex items-center gap-1 font-mono text-[11px] sm:text-xs"
+        className="flex items-center gap-1.5 font-mono text-[11px] tabular-nums"
         title={
           gpsCoords
-            ? `Координаты: ${gpsCoords.lat}, ${gpsCoords.lng} (погрешность ±${gpsAccuracy ?? 5}м)`
-            : 'Определение GPS...'
+            ? `GNSS: ${gpsCoords.lat}, ${gpsCoords.lng} (точность ±${gpsAccuracy ?? 5} м)`
+            : 'Ожидание сигнала спутников GNSS'
         }
       >
-        <Navigation className="size-3 sm:size-3.5 text-primary shrink-0" />
-        <span className="hidden sm:inline">GPS:</span>
+        <Satellite
+          className={cn(
+            'size-3.5 shrink-0',
+            gpsCoords ? 'text-primary' : 'text-muted-foreground/70'
+          )}
+        />
+        <span className="hidden md:inline text-muted-foreground">GNSS</span>
         <span className="text-foreground font-semibold">
           ±{gpsAccuracy ?? 5}м
         </span>
       </div>
 
-      {/* Battery status */}
+      <div className="h-4 w-px bg-border hidden sm:block" />
+
+      {/* Battery Telemetry */}
       <div
-        className="flex items-center gap-1 font-mono text-[11px] sm:text-xs"
-        title={`Заряд батареи: ${batteryLevel}% ${isCharging ? '(Зарядка)' : ''}`}
+        className="flex items-center gap-1 font-mono text-[11px] tabular-nums"
+        title={`Заряд устройства: ${batteryLevel}%${isCharging ? ' (Зарядка)' : ''}`}
       >
         {isCharging ? (
-          <BatteryCharging className="size-3.5 text-emerald-500" />
+          <BatteryCharging className="size-3.5 text-emerald-500 shrink-0" />
         ) : (
           <Battery
             className={cn(
-              'size-3.5',
+              'size-3.5 shrink-0',
               batteryLevel > 40
                 ? 'text-emerald-500'
                 : batteryLevel > 15

@@ -18,6 +18,7 @@ export default {
       },
       fontFamily: {
         sans: ['var(--font-sans)', ...fontFamily.sans],
+        mono: ['var(--font-mono)', ...fontFamily.mono],
       },
        backgroundSize: {
         'size-200': '200% 200%',
