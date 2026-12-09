@@ -1,57 +1,56 @@
 'use client';
 
-import { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { useTheme } from 'next-themes';
 import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from '@/shared/ui/avatar';
-import { Button } from '@/shared/ui/button';
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from '@/shared/ui/card';
-import { useToast } from '@/shared/hooks/use-toast';
-import {
+  AlertCircle,
+  User,
   Mail,
-  LogOut,
-  Edit3,
-  TrendingUp,
+  Phone,
   MapPin,
   Settings,
+  ShieldCheck,
   Bell,
   Palette,
-  Monitor,
-  Sun,
-  Moon,
-  ShieldCheck,
-  KeyRound,
+  Camera,
+  Check,
+  CheckCircle2,
   Copy,
-  RefreshCw,
+  Download,
+  Edit3,
   Eye,
   EyeOff,
-  Navigation,
-  Download,
   FileCode,
-  CheckCircle2,
-  Check,
-  Camera,
+  History,
+  KeyRound,
   Loader2,
-  User,
   Lock,
-  Phone,
+  LogOut,
+  Monitor,
+  Moon,
+  Navigation,
+  RefreshCw,
+  Sun,
+  TrendingUp,
 } from 'lucide-react';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
-import { Separator } from '@/shared/ui/separator';
-import { Label } from '@/shared/ui/label';
-import { Input } from '@/shared/ui/input';
-import { Textarea } from '@/shared/ui/textarea';
-import { Switch } from '@/shared/ui/switch';
-import { RadioGroup, RadioGroupItem } from '@/shared/ui/radio-group';
-import { Progress } from '@/shared/ui/progress';
+import { Button } from '@/shared/ui/primitives/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/primitives/card';
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/primitives/avatar';
+import { Label } from '@/shared/ui/primitives/label';
+import { Separator } from '@/shared/ui/primitives/separator';
+import { Progress } from '@/shared/ui/primitives/progress';
+import { Input } from '@/shared/ui/forms/input';
+import { Textarea } from '@/shared/ui/forms/textarea';
+import { Switch } from '@/shared/ui/forms/switch';
+import { RadioGroup, RadioGroupItem } from '@/shared/ui/forms/radio-group';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/shared/ui/forms/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
 import {
   Dialog,
   DialogContent,
@@ -59,26 +58,20 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from '@/shared/ui/dialog';
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/shared/ui/select';
-import { useTheme } from 'next-themes';
+} from '@/shared/ui/overlays/dialog';
+import { useAppContext, type AppUserProfile } from '@/entities/app';
+import type { PrivacyMode, Route, UserIdentity } from '@/core/domain/types';
+import { Rbac } from '@/core/security/rbac-service';
 import {
   getOrCreateLocalIdentity,
   rotateLocalIdentity,
 } from '@/core/security/identity-manager';
-import { Rbac } from '@/core/security/rbac-service';
-import { UserIdentity, PrivacyMode, Route } from '@/core/domain/types';
-import { routeRepository } from '@/core/repositories';
 import { exportRoutesAsGpx } from '@/core/utils/gpx-exporter';
-import { useAppContext, type AppUserProfile } from '@/entities/app';
-import { BatteryDeviceHealth, PendingSyncQueue } from '@/features/device-health';
-import { safeStorageGet, safeStorageSet } from '@/shared/lib/resilient-storage';
+import { routeRepository } from '@/infrastructure/repositories';
+import { BatteryDeviceHealth } from '@/features/device-health/ui/battery-device-health';
+import { PendingSyncQueue } from '@/features/device-health/ui/pending-sync-queue';
+import { useToast } from '@/shared/ui/feedback/use-toast';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch } from '@/shared/lib/resilient-fetch';
 
 interface NotificationSetting {
@@ -131,6 +124,146 @@ const fallbackDefaultProfile: AppUserProfile = {
   experienceLevel: 'Beginner',
   bio: '',
 };
+
+interface ProfileValidationErrors {
+  email?: string;
+  phone?: string;
+  emergencyContact?: string;
+}
+
+type ValidatedProfileField = keyof ProfileValidationErrors;
+
+const EMAIL_LOCAL_REGEX = /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$/;
+const EMAIL_DOMAIN_LABEL_REGEX = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const EMAIL_TLD_REGEX = /^(?:[A-Za-z]{2,24}|xn--[A-Za-z0-9-]{2,59})$/;
+const PHONE_ALLOWED_CHARS_REGEX = /^\+?[\d\s()-]+$/;
+
+function validateEmailAddress(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+
+  if (value.length > 254 || /\s/.test(value)) {
+    return 'Введите корректный email без пробелов (до 254 символов).';
+  }
+
+  const atIndex = value.indexOf('@');
+  if (atIndex <= 0 || atIndex !== value.lastIndexOf('@')) {
+    return 'Введите корректный email, например user@example.com.';
+  }
+
+  const localPart = value.slice(0, atIndex);
+  const domainPart = value.slice(atIndex + 1);
+
+  if (
+    localPart.length > 64 ||
+    localPart.startsWith('.') ||
+    localPart.endsWith('.') ||
+    localPart.includes('..') ||
+    !EMAIL_LOCAL_REGEX.test(localPart)
+  ) {
+    return 'Некорректное имя почтового ящика до символа @.';
+  }
+
+  if (
+    domainPart.length < 3 ||
+    domainPart.length > 253 ||
+    !domainPart.includes('.') ||
+    domainPart.startsWith('.') ||
+    domainPart.endsWith('.') ||
+    domainPart.includes('..')
+  ) {
+    return 'Укажите корректный домен почты (например, example.com).';
+  }
+
+  const labels = domainPart.split('.');
+  const tld = labels[labels.length - 1];
+  const hasValidLabels = labels.every((label) => EMAIL_DOMAIN_LABEL_REGEX.test(label));
+
+  if (!hasValidLabels || !EMAIL_TLD_REGEX.test(tld)) {
+    return 'Некорректное доменное имя или доменная зона email.';
+  }
+
+  return undefined;
+}
+
+function hasBalancedParentheses(value: string): boolean {
+  let depth = 0;
+  for (const ch of value) {
+    if (ch === '(') {
+      depth += 1;
+      if (depth > 1) return false;
+    } else if (ch === ')') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return depth === 0;
+}
+
+function validatePhoneNumber(raw: string, fieldLabel: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+
+  if (!PHONE_ALLOWED_CHARS_REGEX.test(value)) {
+    return `${fieldLabel}: допустимы только цифры, пробелы, скобки, дефисы и ведущий «+».`;
+  }
+
+  if (
+    !hasBalancedParentheses(value) ||
+    value.includes('--') ||
+    value.includes('()') ||
+    value.endsWith('-') ||
+    value.startsWith('-')
+  ) {
+    return `${fieldLabel}: некорректное форматирование номера.`;
+  }
+
+  const digits = value.replace(/\D/g, '');
+  const startsWithPlus = value.startsWith('+');
+
+  if (startsWithPlus) {
+    if (digits.startsWith('0')) {
+      return `${fieldLabel}: код страны после «+» не может начинаться с 0.`;
+    }
+    if (digits.startsWith('7')) {
+      if (digits.length !== 11) {
+        return `${fieldLabel}: номер +7 должен содержать ровно 11 цифр.`;
+      }
+    } else if (digits.length < 10 || digits.length > 15) {
+      return `${fieldLabel}: международный номер должен содержать от 10 до 15 цифр.`;
+    }
+  } else if (digits.startsWith('8')) {
+    if (digits.length !== 11) {
+      return `${fieldLabel}: номер на «8» должен содержать ровно 11 цифр.`;
+    }
+  } else if (digits.length < 10 || digits.length > 15) {
+    return `${fieldLabel}: укажите от 10 до 15 цифр (например, +7 (999) 000-00-00).`;
+  }
+
+  const subscriberDigits = digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'))
+    ? digits.slice(1)
+    : digits;
+
+  if (/^(\d)\1+$/.test(subscriberDigits)) {
+    return `${fieldLabel}: введите реальный номер, а не повторяющиеся цифры.`;
+  }
+
+  return undefined;
+}
+
+function validateProfileFields(profile: AppUserProfile): ProfileValidationErrors {
+  const errors: ProfileValidationErrors = {};
+  const emailError = validateEmailAddress(profile.email || '');
+  if (emailError) errors.email = emailError;
+
+  const phoneError = validatePhoneNumber(profile.phone || '', 'Телефон');
+  if (phoneError) errors.phone = phoneError;
+
+  const emergencyError = validatePhoneNumber(profile.emergencyContact || '', 'SOS контакт');
+  if (emergencyError) errors.emergencyContact = emergencyError;
+
+  return errors;
+}
 
 /**
  * Compresses and resizes an uploaded image DataURL to max 256x256 JPEG (q=0.82)
@@ -221,10 +354,14 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [formProfile, setFormProfile] = useState<AppUserProfile>(userProfile);
+  const [formErrors, setFormErrors] = useState<ProfileValidationErrors>({});
+  const [touchedFields, setTouchedFields] = useState<Partial<Record<ValidatedProfileField, boolean>>>({});
 
   useEffect(() => {
     if (!isEditDialogOpen) {
       setFormProfile(userProfile);
+      setFormErrors({});
+      setTouchedFields({});
     }
   }, [userProfile, isEditDialogOpen]);
 
@@ -233,7 +370,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
       setIdentity(id);
     });
 
-    const savedPrivacy = safeStorageGet('treeline_privacy_mode') as PrivacyMode | null;
+    const savedPrivacy = resilientStorage.get('treeline_privacy_mode') as PrivacyMode | null;
     if (savedPrivacy && ['NORMAL', 'REDUCED', 'STEALTH'].includes(savedPrivacy)) {
       setPrivacyMode(savedPrivacy);
     }
@@ -300,15 +437,71 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const handleOpenEditDialog = () => {
     setFormProfile(userProfile);
+    setFormErrors({});
+    setTouchedFields({});
     setIsEditDialogOpen(true);
   };
 
-  const handleSaveProfile = async () => {
-    updateUserProfile(formProfile);
+  const validateSingleField = (field: ValidatedProfileField, value: string): string | undefined => {
+    if (field === 'email') return validateEmailAddress(value);
+    if (field === 'phone') return validatePhoneNumber(value, 'Телефон');
+    return validatePhoneNumber(value, 'SOS контакт');
+  };
+
+  const handleValidatedFieldChange = (field: ValidatedProfileField, value: string) => {
+    setFormProfile((prev) => ({ ...prev, [field]: value }));
+    if (touchedFields[field] || formErrors[field]) {
+      const error = validateSingleField(field, value);
+      setFormErrors((prev) => {
+        const next = { ...prev };
+        if (error) next[field] = error;
+        else delete next[field];
+        return next;
+      });
+    }
+  };
+
+  const handleFieldBlur = (field: ValidatedProfileField) => {
+    setTouchedFields((prev) => ({ ...prev, [field]: true }));
+    const error = validateSingleField(field, formProfile[field] || '');
+    setFormErrors((prev) => {
+      const next = { ...prev };
+      if (error) next[field] = error;
+      else delete next[field];
+      return next;
+    });
+  };
+
+  const handleSaveProfile = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+
+    const errors = validateProfileFields(formProfile);
+    setTouchedFields({ email: true, phone: true, emergencyContact: true });
+    setFormErrors(errors);
+
+    if (Object.keys(errors).length > 0) {
+      toast({
+        title: 'Проверьте корректность данных',
+        description: 'Исправьте ошибки в полях email или номеров телефона перед сохранением.',
+        variant: 'destructive',
+      });
+      return;
+    }
+
+    const sanitizedProfile: AppUserProfile = {
+      ...formProfile,
+      displayName: (formProfile.displayName || '').trim(),
+      email: (formProfile.email || '').trim(),
+      phone: (formProfile.phone || '').trim(),
+      emergencyContact: (formProfile.emergencyContact || '').trim(),
+      bio: (formProfile.bio || '').trim(),
+    };
+
+    updateUserProfile(sanitizedProfile);
 
     try {
       const updatedIdentity = await rotateLocalIdentity(
-        formProfile.displayName || 'Пользователь'
+        sanitizedProfile.displayName || 'Пользователь'
       );
       setIdentity(updatedIdentity);
     } catch {
@@ -382,7 +575,7 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
 
   const handlePrivacyChange = (mode: PrivacyMode) => {
     setPrivacyMode(mode);
-    safeStorageSet('treeline_privacy_mode', mode);
+    resilientStorage.set('treeline_privacy_mode', mode);
 
     resilientFetch('/api/profile', {
       method: 'POST',
@@ -950,107 +1143,173 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
       {/* Edit Profile Modal Dialog */}
       <Dialog open={isEditDialogOpen} onOpenChange={setIsEditDialogOpen}>
         <DialogContent className="sm:max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <User className="size-5 text-primary" />
-              Редактирование профиля
-            </DialogTitle>
-            <DialogDescription>
-              Укажите ваши персональные данные и контакты для экстренной связи
-            </DialogDescription>
-          </DialogHeader>
+          <form onSubmit={handleSaveProfile} noValidate>
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <User className="size-5 text-primary" />
+                Редактирование профиля
+              </DialogTitle>
+              <DialogDescription>
+                Укажите ваши персональные данные и контакты для экстренной связи
+              </DialogDescription>
+            </DialogHeader>
 
-          <div className="space-y-4 py-2">
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-name">Имя / Позывной</Label>
-              <Input
-                id="edit-name"
-                placeholder="например, Александр"
-                value={formProfile.displayName}
-                onChange={(e) => setFormProfile({ ...formProfile, displayName: e.target.value })}
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-email">Email</Label>
-              <Input
-                id="edit-email"
-                type="email"
-                placeholder="user@example.com"
-                value={formProfile.email}
-                onChange={(e) => setFormProfile({ ...formProfile, email: e.target.value })}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
+            <div className="space-y-4 py-4">
               <div className="space-y-1.5">
-                <Label htmlFor="edit-phone">Телефон</Label>
+                <Label htmlFor="edit-name">Имя / Позывной</Label>
                 <Input
-                  id="edit-phone"
-                  placeholder="+7 (999) 000-00-00"
-                  value={formProfile.phone}
-                  onChange={(e) => setFormProfile({ ...formProfile, phone: e.target.value })}
+                  id="edit-name"
+                  placeholder="например, Александр"
+                  value={formProfile.displayName}
+                  onChange={(e) => setFormProfile({ ...formProfile, displayName: e.target.value })}
                 />
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="edit-emergency">SOS Контакт</Label>
+                <Label htmlFor="edit-email">Email</Label>
                 <Input
-                  id="edit-emergency"
-                  placeholder="+7 (999) 111-22-33"
-                  value={formProfile.emergencyContact}
-                  onChange={(e) =>
-                    setFormProfile({ ...formProfile, emergencyContact: e.target.value })
+                  id="edit-email"
+                  type="email"
+                  autoComplete="email"
+                  placeholder="user@example.com"
+                  value={formProfile.email}
+                  aria-invalid={Boolean(formErrors.email)}
+                  aria-describedby={formErrors.email ? 'edit-email-error' : undefined}
+                  className={
+                    formErrors.email
+                      ? 'border-destructive focus-visible:ring-destructive'
+                      : undefined
                   }
+                  onChange={(e) => handleValidatedFieldChange('email', e.target.value)}
+                  onBlur={() => handleFieldBlur('email')}
+                />
+                {formErrors.email && (
+                  <p
+                    id="edit-email-error"
+                    role="alert"
+                    className="text-xs text-destructive flex items-start gap-1.5"
+                  >
+                    <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
+                    <span>{formErrors.email}</span>
+                  </p>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-phone">Телефон</Label>
+                  <Input
+                    id="edit-phone"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="tel"
+                    placeholder="+7 (999) 000-00-00"
+                    value={formProfile.phone}
+                    aria-invalid={Boolean(formErrors.phone)}
+                    aria-describedby={formErrors.phone ? 'edit-phone-error' : undefined}
+                    className={
+                      formErrors.phone
+                        ? 'border-destructive focus-visible:ring-destructive'
+                        : undefined
+                    }
+                    onChange={(e) => handleValidatedFieldChange('phone', e.target.value)}
+                    onBlur={() => handleFieldBlur('phone')}
+                  />
+                  {formErrors.phone && (
+                    <p
+                      id="edit-phone-error"
+                      role="alert"
+                      className="text-xs text-destructive flex items-start gap-1.5"
+                    >
+                      <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
+                      <span>{formErrors.phone}</span>
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="edit-emergency">SOS Контакт</Label>
+                  <Input
+                    id="edit-emergency"
+                    type="tel"
+                    inputMode="tel"
+                    placeholder="+7 (999) 111-22-33"
+                    value={formProfile.emergencyContact}
+                    aria-invalid={Boolean(formErrors.emergencyContact)}
+                    aria-describedby={
+                      formErrors.emergencyContact ? 'edit-emergency-error' : undefined
+                    }
+                    className={
+                      formErrors.emergencyContact
+                        ? 'border-destructive focus-visible:ring-destructive'
+                        : undefined
+                    }
+                    onChange={(e) => handleValidatedFieldChange('emergencyContact', e.target.value)}
+                    onBlur={() => handleFieldBlur('emergencyContact')}
+                  />
+                  {formErrors.emergencyContact && (
+                    <p
+                      id="edit-emergency-error"
+                      role="alert"
+                      className="text-xs text-destructive flex items-start gap-1.5"
+                    >
+                      <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
+                      <span>{formErrors.emergencyContact}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-experience">Опыт в туризме</Label>
+                <Select
+                  value={formProfile.experienceLevel}
+                  onValueChange={(val) =>
+                    setFormProfile({
+                      ...formProfile,
+                      experienceLevel: val as AppUserProfile['experienceLevel'],
+                    })
+                  }
+                >
+                  <SelectTrigger id="edit-experience">
+                    <SelectValue placeholder="Выберите уровень" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="Beginner">Новичок (ПВД, легкие тропы)</SelectItem>
+                    <SelectItem value="Intermediate">Любитель (Походы 1-2 к.с.)</SelectItem>
+                    <SelectItem value="Advanced">
+                      Опытный (Горные/водные походы 3-4 к.с.)
+                    </SelectItem>
+                    <SelectItem value="Expert">Эксперт / Инструктор</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label htmlFor="edit-bio">О себе</Label>
+                <Textarea
+                  id="edit-bio"
+                  placeholder="Расскажите о своем опыте, предпочтительных маршрутах..."
+                  rows={2}
+                  value={formProfile.bio}
+                  onChange={(e) => setFormProfile({ ...formProfile, bio: e.target.value })}
                 />
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-experience">Опыт в туризме</Label>
-              <Select
-                value={formProfile.experienceLevel}
-                onValueChange={(val) =>
-                  setFormProfile({
-                    ...formProfile,
-                    experienceLevel: val as AppUserProfile['experienceLevel'],
-                  })
-                }
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setIsEditDialogOpen(false)}
               >
-                <SelectTrigger id="edit-experience">
-                  <SelectValue placeholder="Выберите уровень" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Beginner">Новичок (ПВД, легкие тропы)</SelectItem>
-                  <SelectItem value="Intermediate">Любитель (Походы 1-2 к.с.)</SelectItem>
-                  <SelectItem value="Advanced">
-                    Опытный (Горные/водные походы 3-4 к.с.)
-                  </SelectItem>
-                  <SelectItem value="Expert">Эксперт / Инструктор</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="space-y-1.5">
-              <Label htmlFor="edit-bio">О себе</Label>
-              <Textarea
-                id="edit-bio"
-                placeholder="Расскажите о своем опыте, предпочтительных маршрутах..."
-                rows={2}
-                value={formProfile.bio}
-                onChange={(e) => setFormProfile({ ...formProfile, bio: e.target.value })}
-              />
-            </div>
-          </div>
-
-          <DialogFooter className="gap-2">
-            <Button variant="secondary" onClick={() => setIsEditDialogOpen(false)}>
-              Отмена
-            </Button>
-            <Button onClick={handleSaveProfile} className="bg-primary text-primary-foreground">
-              Сохранить
-            </Button>
-          </DialogFooter>
+                Отмена
+              </Button>
+              <Button type="submit" className="bg-primary text-primary-foreground">
+                Сохранить
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </div>

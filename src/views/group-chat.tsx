@@ -1,40 +1,36 @@
 'use client';
 
-import { useState, useEffect, useRef } from 'react';
-import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Send,
   Users,
-  ShieldCheck,
-  Lock,
-  KeyRound,
-  MapPin,
-  Loader2,
   MessageSquare,
+  MapPin,
+  ShieldCheck,
+  KeyRound,
+  Loader2,
+  Lock,
 } from 'lucide-react';
-import { Badge } from '@/shared/ui/badge';
-import { cn } from '@/shared/lib/utils';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/primitives/avatar';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { ScrollArea } from '@/shared/ui/primitives/scroll-area';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/shared/ui/select';
-import { groupChats as initialGroupChats } from '@/entities/group/model/groups-data';
+} from '@/shared/ui/forms/select';
+import { cn } from '@/shared/lib/utils';
 import { useAppContext } from '@/entities/app';
-import { useToast } from '@/shared/hooks/use-toast';
-import { ScrollArea } from '@/shared/ui/scroll-area';
+import { groupChats as initialGroupChats } from '@/entities/group/model/groups-data';
 import { CryptoService } from '@/core/security/crypto-service';
 import { IdentityManager } from '@/core/security/identity-manager';
 import { TransportManager } from '@/core/transport';
-import {
-  safeStorageGet,
-  safeStorageReadJson,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { useToast } from '@/shared/ui/feedback/use-toast';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 interface ChatMessageItem {
   id: string;
@@ -90,11 +86,11 @@ export default function GroupChat() {
 
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const parsed = safeStorageReadJson<{ displayName?: string } | null>(
+      const parsed = resilientStorage.readJson<{ displayName?: string } | null>(
         'treeline_user_profile',
         null
       );
-      const savedAvatar = safeStorageGet('treeline_user_avatar');
+      const savedAvatar = resilientStorage.get('treeline_user_avatar');
       if (parsed && typeof parsed === 'object') {
         setUserProfile({
           displayName: parsed.displayName || 'Вы',
@@ -114,7 +110,7 @@ export default function GroupChat() {
 
   useEffect(() => {
     const hydrate = () => {
-      const saved = safeStorageReadJson<unknown>(CHATS_STORAGE_KEY, null);
+      const saved = resilientStorage.readJson<unknown>(CHATS_STORAGE_KEY, null);
       if (saved) {
         setAllChats(sanitizeChatsMap(saved));
       }
@@ -138,7 +134,7 @@ export default function GroupChat() {
   useEffect(() => {
     if (!chatsHydratedRef.current) return;
     if (typeof window !== 'undefined') {
-      safeStorageWriteJson(CHATS_STORAGE_KEY, allChats);
+      resilientStorage.writeJson(CHATS_STORAGE_KEY, allChats);
     }
   }, [allChats]);
 
@@ -414,7 +410,7 @@ export default function GroupChat() {
                   )}
                   <div
                     className={cn(
-                      'max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 shadow-xs',
+                      'max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2.5 shadow-sm',
                       message.isSender
                         ? 'bg-primary text-primary-foreground rounded-br-sm'
                         : 'bg-card text-foreground border border-border/80 rounded-bl-sm'

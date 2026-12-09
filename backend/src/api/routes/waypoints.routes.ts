@@ -5,11 +5,9 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
-import { IRepositories } from '../../repositories/interfaces.js';
-import { TokenService } from '../../auth/jwt.js';
-import { createAuthGuard, AuthenticatedRequest } from '../../middleware/auth.guard.js';
 import { validateBody } from '../../middleware/validation.js';
 import { NotFoundError } from '../../middleware/error-handler.js';
+import { RouteContext, asyncHandler, sendOk } from './context.js';
 
 const createWaypointSchema = z.object({
   name: z.string().min(1).max(100),
@@ -26,85 +24,47 @@ const createWaypointSchema = z.object({
   hazardRadiusMeters: z.number().min(0).optional().default(0.0),
 });
 
-export function createWaypointsRouter(repos: IRepositories, tokenService: TokenService): Router {
+export function registerWaypointsRoutes({ repos, authGuard }: RouteContext): Router {
   const router = Router();
-  const authGuard = createAuthGuard(tokenService);
 
-  // 1. List Waypoints
-  router.get('/', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const { trackId, teamId } = req.query;
-      const waypoints = await repos.waypoints.list({
-        trackId: trackId as string,
-        teamId: teamId as string,
-      });
+  router.get('/', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const { trackId, teamId } = req.query;
+    const waypoints = await repos.waypoints.list({
+      trackId: trackId as string,
+      teamId: teamId as string,
+    });
+    return sendOk(res, waypoints);
+  }));
 
-      return res.status(200).json({
-        success: true,
-        data: waypoints,
-      });
-    } catch (err) {
-      next(err);
+  router.post('/', authGuard.requireAuth, validateBody(createWaypointSchema), asyncHandler(async (req, res) => {
+    const user = req.user!;
+    const body = req.body;
+
+    const waypoint = await repos.waypoints.create({
+      ...body,
+      createdByUserId: user.sub,
+      trackId: body.trackId || null,
+      teamId: body.teamId || null,
+    });
+
+    return sendOk(res, waypoint, 201);
+  }));
+
+  router.get('/:id', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const waypoint = await repos.waypoints.findById(req.params.id as string);
+    if (!waypoint) {
+      throw new NotFoundError('Waypoint not found', 'WAYPOINT_NOT_FOUND');
     }
-  });
+    return sendOk(res, waypoint);
+  }));
 
-  // 2. Create Waypoint
-  router.post('/', authGuard.requireAuth, validateBody(createWaypointSchema), async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const user = req.user!;
-      const body = req.body;
-
-      const waypoint = await repos.waypoints.create({
-        ...body,
-        createdByUserId: user.sub,
-        trackId: body.trackId || null,
-        teamId: body.teamId || null,
-      });
-
-      return res.status(201).json({
-        success: true,
-        data: waypoint,
-      });
-    } catch (err) {
-      next(err);
+  router.delete('/:id', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const deleted = await repos.waypoints.delete(req.params.id as string);
+    if (!deleted) {
+      throw new NotFoundError('Waypoint not found', 'WAYPOINT_NOT_FOUND');
     }
-  });
-
-  // 3. Get Waypoint by ID
-  router.get('/:id', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const waypoint = await repos.waypoints.findById(id);
-      if (!waypoint) {
-        throw new NotFoundError('Waypoint not found', 'WAYPOINT_NOT_FOUND');
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: waypoint,
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  // 4. Delete Waypoint
-  router.delete('/:id', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const deleted = await repos.waypoints.delete(id);
-      if (!deleted) {
-        throw new NotFoundError('Waypoint not found', 'WAYPOINT_NOT_FOUND');
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: { deleted: true },
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
+    return sendOk(res, { deleted: true });
+  }));
 
   return router;
 }

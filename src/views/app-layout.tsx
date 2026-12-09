@@ -3,15 +3,16 @@
 import dynamic from 'next/dynamic';
 import React, { useEffect, useState } from 'react';
 import { ArrowLeft, WifiOff } from 'lucide-react';
-import { SidebarProvider } from '@/shared/ui/sidebar';
-import { Button } from '@/shared/ui/button';
+import { SidebarProvider } from '@/shared/ui/layout/sidebar';
+import { Button } from '@/shared/ui/primitives/button';
 import { useIsMobile } from '@/shared/hooks/use-mobile';
-import DesktopSidebar from '@/views/desktop-sidebar';
-import MobileBottomNav from '@/views/mobile-bottom-nav';
+import DesktopSidebar from '@/views/navigation/desktop-sidebar';
+import MobileBottomNav from '@/views/navigation/mobile-bottom-nav';
 import { useAppContext } from '@/entities/app';
-import ViewLoader from '@/shared/ui/view-loader';
-import ViewErrorBoundary from '@/shared/ui/view-error-boundary';
-import { getViewDefinition } from '@/shared/lib/view-registry';
+import ViewLoader from '@/shared/ui/feedback/view-loader';
+import ViewErrorBoundary from '@/shared/ui/feedback/view-error-boundary';
+import { getViewDefinition } from '@/views/navigation/view-registry';
+import { AuditLogger } from '@/core/transport/audit-logger';
 
 import LocationTracker from '@/views/location-tracker';
 import GroupChat from '@/views/group-chat';
@@ -21,8 +22,8 @@ import LostHikerTool from '@/features/hiker-search/ui/lost-hiker-tool';
 import EmergencyServices from '@/views/emergency-services';
 import ProfilePage from '@/views/profile-page';
 import AnalyticsView from '@/views/analytics-view';
-import AboutUs from '@/views/about-us';
-import AboutApp from '@/views/about-app';
+import AboutUs from '@/views/info/about-us';
+import AboutApp from '@/views/info/about-app';
 import ExpeditionStatusBar from '@/features/expedition/ui/expedition-status-bar';
 
 const MapView = dynamic(() => import('@/views/map-view'), {
@@ -82,6 +83,13 @@ export default function AppLayout() {
     }
   };
 
+  const handleBoundaryError = (viewName: string) => (error: Error) => {
+    AuditLogger.log(
+      'TRANSPORT',
+      `[ИЗОЛЯЦИЯ СБОЯ] Модуль «${viewName}»: ${error.message || 'ошибка рендеринга'}`
+    );
+  };
+
   const renderMainContent = () => {
     if (activeView === 'map' && viewProps?.drawingMode) {
       return (
@@ -89,6 +97,7 @@ export default function AppLayout() {
           viewName="Редактор маршрута"
           resetKey={`${activeView}-drawing`}
           onGoToMap={() => setView('map')}
+          onError={handleBoundaryError('Редактор маршрута')}
         >
           <MapRouteDrawer />
         </ViewErrorBoundary>
@@ -101,6 +110,7 @@ export default function AppLayout() {
           viewName={activeDef.label}
           resetKey={activeView}
           onGoToMap={() => setView('map')}
+          onError={handleBoundaryError(activeDef.label)}
         >
           <GroupChat />
         </ViewErrorBoundary>
@@ -116,6 +126,7 @@ export default function AppLayout() {
             viewName="Интерактивная карта"
             resetKey={activeView}
             onGoToMap={() => setView('map')}
+            onError={handleBoundaryError('Интерактивная карта')}
           >
             <MapView {...viewProps} />
           </ViewErrorBoundary>
@@ -130,6 +141,7 @@ export default function AppLayout() {
             viewName="Интерактивная карта"
             resetKey={activeView}
             onGoToMap={() => setView('map')}
+            onError={handleBoundaryError('Интерактивная карта')}
           >
             <MapView {...viewProps} />
           </ViewErrorBoundary>
@@ -161,6 +173,7 @@ export default function AppLayout() {
             viewName={activeDef.label}
             resetKey={activeView}
             onGoToMap={() => setView('map')}
+            onError={handleBoundaryError(activeDef.label)}
           >
             {currentViewContent}
           </ViewErrorBoundary>
@@ -171,7 +184,7 @@ export default function AppLayout() {
 
   return (
     <SidebarProvider>
-      <div className="flex h-screen w-full bg-background overflow-hidden">
+      <div className="flex h-[100dvh] w-full bg-background overflow-hidden">
         {!isMobile && <DesktopSidebar />}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
           <ExpeditionStatusBar />
@@ -181,12 +194,12 @@ export default function AppLayout() {
               className="bg-amber-500/15 border-b border-amber-500/30 px-3 py-1.5 text-xs text-amber-700 dark:text-amber-300 flex items-center justify-center gap-2 shrink-0"
             >
               <WifiOff className="size-3.5 shrink-0" />
-              <span className="font-medium">
+              <span className="font-medium truncate">
                 Автономный режим: данные сохраняются локально и синхронизируются при появлении сети.
               </span>
             </div>
           )}
-          <main className="flex-1 relative overflow-y-auto min-h-0" role="main">
+          <main className="flex-1 relative overflow-hidden min-h-0" role="main">
             <React.Suspense fallback={<ViewLoader />}>
               {renderMainContent()}
             </React.Suspense>

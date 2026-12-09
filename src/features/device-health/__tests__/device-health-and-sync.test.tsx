@@ -6,7 +6,7 @@ import { BatteryDeviceHealth, PendingSyncQueue } from '@/features/device-health'
 import { TransportManager, ChaosSimulator } from '@/core/transport';
 
 const mockToast = vi.fn();
-vi.mock('@/shared/hooks/use-toast', () => ({
+vi.mock('@/shared/ui/feedback/use-toast', () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 

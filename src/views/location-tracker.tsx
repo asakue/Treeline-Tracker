@@ -1,44 +1,43 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/card';
-import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar';
-import { Badge } from '@/shared/ui/badge';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
+  Users,
   MapPin,
-  History,
-  Plus,
-  Waypoints,
-  Mountain,
-  Download,
   Battery,
   BatteryLow,
-  Users,
-  ChevronRight,
-  Tent,
+  Plus,
+  Navigation,
+  Mountain,
   Waves,
-  Pencil,
-  Trash2,
+  Tent,
+  Phone,
   ShieldCheck,
+  Radio,
+  Trash2,
+  Pencil,
+  Calendar,
+  Download,
+  Loader2,
+  CheckCircle2,
   Eye,
   EyeOff,
-  Calendar,
+  ChevronRight,
   BarChart3,
-  Phone,
-  Radio,
-  CheckCircle2,
-  Loader2,
-  Navigation,
+  History,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Progress } from '@/shared/ui/progress';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Card, CardContent, CardHeader, CardTitle } from '@/shared/ui/primitives/card';
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/primitives/avatar';
+import { Progress } from '@/shared/ui/primitives/progress';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/shared/ui/select';
+} from '@/shared/ui/forms/select';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -48,16 +47,13 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/shared/ui/alert-dialog';
+} from '@/shared/ui/overlays/alert-dialog';
 import { cn } from '@/shared/lib/utils';
 import { useAppContext } from '@/entities/app';
 import CreateGroupForm from '@/features/group-management/ui/create-group-form';
 import type { Group } from '@/entities/group';
-import { useToast } from '@/shared/hooks/use-toast';
-import {
-  downloadAreaMapTiles,
-  getOfflineMapMetadata,
-} from '@/shared/lib/offline-map-cache';
+import { useToast } from '@/shared/ui/feedback/use-toast';
+import { offlineMapCache } from '@/features/map/lib/offline-map-cache';
 
 const difficultyStyles: Record<string, string> = {
   'Легко': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',
@@ -127,7 +123,7 @@ export default function LocationTracker() {
   }, [activeGroupId, groups, selectedGroupId]);
 
   useEffect(() => {
-    const meta = getOfflineMapMetadata();
+    const meta = offlineMapCache.getMetadata();
     if (meta && meta.tileCount > 0) {
       setIsMapDownloaded(true);
       setCachedTileCount(meta.tileCount);
@@ -172,7 +168,7 @@ export default function LocationTracker() {
     }
 
     try {
-      const res = await downloadAreaMapTiles(centerLat, centerLon, (p) => {
+      const res = await offlineMapCache.downloadAreaTiles(centerLat, centerLon, (p) => {
         setDownloadProgress(p.percent);
       });
 

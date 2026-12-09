@@ -1,82 +1,133 @@
-# Потоки данных (Data Flow Architecture)
+# Потоки данных и UML Sequence-диаграммы (Data Flow)
 
-**Статус документа:** `COMPLETED`  
-**Категория:** Архитектурная спецификация (`03-architecture`)
+**Статус документа:** `CURRENT`  
+**Категория:** Архитектура (`03-architecture`)  
+**Версия:** `0.6.0`
 
 ---
 
-## 1. Сквозной поток пакета локации (End-to-End Vertical Slice)
+## 1. Аутентификация, ротация JWT и защита от повторного использования
 
-Ниже представлена детальная схема прохождения данных от момента считывания аппаратных координат до их отрисовки на карте получателя:
+Серверная аутентификация (`backend/src/auth/`) использует Argon2id для паролей, короткоживущие Access JWT (15 мин) и Refresh-токены (7 дней), хеши которых хранятся в таблице `user_tokens` с привязкой к `family_id`.
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant GPS as GNSS / Location Provider
-    participant Filter as LocationFilter (Deadband + Throttle)
-    participant Core as Domain & Privacy Filter
-    participant Sec as Security Engine (E2EE)
-    participant TM as Transport Manager
-    participant Net as Internet / Mesh Transport
-    participant RecSec as Recipient Security Engine
-    participant Map as Recipient Leaflet Map (Geofence Check)
+    participant Client as Frontend Client
+    participant API as Express /api/v1/auth
+    participant Auth as Argon2 + JWT Service
+    participant DB as PostgreSQL (users, user_tokens)
 
-    GPS->>Filter: Координаты (lat, lng, alt, accuracy)
-    Filter->>Filter: Deadband (<5м) & Throttle (5с/30с) проверка (SOS bypass)
-    Filter->>Core: Валидные координаты движения
-    Core->>Core: Применение политики приватности (огрубление/фильтр)
-    Core->>Sec: Создать LocationUpdate (с sequence, timestamp, battery)
-    Sec->>Sec: Подписать хеш закрытым ключом Ed25519
-    Sec->>Sec: Зашифровать полезную нагрузку AES-256-GCM (GroupKey)
-    Sec->>TM: Сформирован EncryptedPacket
-    TM->>Net: Отправка через активный канал (LTE или Mesh)
-    Net->>RecSec: Доставка пакета получателю
-    RecSec->>RecSec: Валидация freshness window & sequence (Anti-Replay)
-    RecSec->>RecSec: Расшифровка шифротекста и проверка authTag
-    RecSec->>RecSec: Верификация цифровой подписи отправителя
-    RecSec->>Map: Передача проверенных координат
-    Map->>Map: Проверка удаления от лидера (Haversine safeRadiusMeters)
-    Map-->>Map: Плавное перемещение маркера туриста на карте (INSIDE/WARNING/BREACH)
+    Client->>API: POST /api/v1/auth/login { email, password }
+    API->>DB: SELECT user WHERE email = $1
+    API->>Auth: argon2.verify(passwordHash, password)
+    Auth-->>API: valid = true
+    API->>Auth: issueAccessJwt(15m) + generateRefreshToken()
+    API->>DB: INSERT INTO user_tokens (family_id, token_hash, expires_at)
+    API-->>Client: 200 OK { accessToken, refreshToken, user }
+
+    Note over Client,DB: Обновление токена (Refresh Rotation)
+    Client->>API: POST /api/v1/auth/refresh { refreshToken }
+    API->>DB: SELECT token BY sha256(refreshToken)
+    alt Токен активен (revoked_at IS NULL)
+        API->>DB: UPDATE user_tokens SET revoked_at = NOW() WHERE id = oldId
+        API->>DB: INSERT INTO user_tokens (same family_id, new token_hash)
+        API-->>Client: 200 OK { newAccessToken, newRefreshToken }
+    else Попытка повторного использования (reuse attack)
+        API->>DB: UPDATE user_tokens SET revoked_at = NOW() WHERE family_id = $1
+        API-->>Client: 401 Unauthorized (Session family revoked)
+    end
 ```
 
 ---
 
-## 2. Формат данных на различных уровнях
+## 2. Конвейер E2EE-телеметрии и контроля геозон
 
-### Уровень домена (Plaintext Domain Model):
-```json
-{
-  "version": 1,
-  "messageId": "msg_89f1a23c",
-  "senderId": "usr_daniil_01",
-  "groupId": "grp_caucasus_2026",
-  "timestamp": 1789745120000,
-  "sequence": 42,
-  "latitude": 43.3499,
-  "longitude": 42.4453,
-  "altitude": 2840.5,
-  "accuracy": 4.2,
-  "battery": 86,
-  "status": "MOVING"
-}
+Поток обработки координат от GPS-приемника до карты других участников группы с сохранением принципа Zero-Knowledge на транспорте и проверкой геозон на базе Haversine / PostGIS.
+
+```mermaid
+sequenceDiagram
+    participant GPS as Geolocation API
+    participant Filter as LocationFilter (Deadband/Throttle/Privacy)
+    participant Crypto as CryptoService (AES-256-GCM + Ed25519)
+    participant TM as TransportManager
+    participant Queue as OfflineQueue (IndexedDB)
+    participant Backend as Express API / WebSocket + PostGIS
+    participant Peer as Получатель (ReplayProtection + Decrypt)
+
+    GPS->>Filter: RawPosition { lat, lng, alt, accuracy, battery }
+    Filter->>Filter: Deadband (5m) + Throttle (5s / 30s) + Geohash Privacy
+    alt Точка прошла фильтрацию
+        Filter->>Crypto: LocationUpdate { coords, seq, timestamp }
+        Crypto->>Crypto: AES-256-GCM encrypt + Ed25519 sign
+        Crypto->>TM: SecurePacket (ciphertext, iv, authTag, signature)
+        alt Интернет или LoRa доступны
+            TM->>Backend: POST /api/v1/telemetry/batch или WS SEND_TELEMETRY
+            Backend->>Backend: INSERT telemetry (PostGIS Point) + Geofence ST_DWithin
+            Backend-->>Peer: WS TELEMETRY_BROADCAST
+            Peer->>Peer: ReplayProtection (10m window + seq) -> Verify Ed25519 -> Decrypt AES-GCM
+            Peer->>Peer: Отрисовка маркера и проверка safeRadiusMeters
+        else Полный оффлайн
+            TM->>Queue: enqueue(SecurePacket, priority=NORMAL)
+            Note over TM,Queue: Автоматическая выгрузка при восстановлении связи
+        end
+    end
 ```
 
-### Проводной / Сетевой уровень (Wire-Level Encrypted Packet):
-```json
-{
-  "version": 1,
-  "senderId": "usr_daniil_01",
-  "recipientGroupId": "grp_caucasus_2026",
-  "nonce": "a7b8c9d0e1f2a3b4c5d6e7f8",
-  "ciphertext": "8f3b2e1a9c4d5e6f708192a3b4c5d6e7f8...",
-  "authenticationTag": "e4f5a6b7c8d9e0f1",
-  "signature": "3045022100a9b8c7d6e5f4...",
-  "transportMetadata": {
-    "hopCount": 2,
-    "rssi": -85,
-    "snr": 7.5
-  }
-}
+---
+
+## 3. Аварийный конвейер SOS (Emergency Bypass & Priority Broadcast)
+
+При удержании кнопки SOS активируется безусловный аварийный байпас: отключаются ограничения Deadband, Throttle и режим скрытия координат `STEALTH`/`REDUCED`, пакет получает наивысший приоритет доставки и транслируется в комнату `emergency:broadcast`.
+
+```mermaid
+sequenceDiagram
+    participant User as Турист (SOS Button Hold)
+    participant Filter as LocationFilter
+    participant Crypto as CryptoService
+    participant TM as TransportManager
+    participant Queue as OfflineQueue (CRITICAL)
+    participant Backend as Express /api/v1/emergency + WS
+    participant Rescuer as Спасатель (rescuer / admin)
+
+    User->>Filter: triggerSOS(isEmergency=true)
+    Note over Filter: Bypass Deadband, Throttle, STEALTH & Geohash
+    Filter->>Crypto: Exact GNSS Coordinates + Altitude + Battery
+    Crypto->>TM: Signed SOS Packet (priority=CRITICAL)
+
+    alt Онлайн (Internet / WS)
+        TM->>Backend: POST /api/v1/emergency/sos & WS SEND_SOS
+        Backend->>Backend: INSERT INTO emergencies (status='ACTIVE')
+        Backend-->>User: SOS_ACK (emergencyId)
+        Backend-->>Rescuer: WS EMERGENCY_ALERT (room: emergency:broadcast)
+    else Нет интернета
+        TM->>Queue: enqueue(SOS, priority=CRITICAL — head of queue)
+        TM->>TM: Попытка немедленной отправки по @treeline/lora-mesh
+    end
+
+    Rescuer->>Backend: POST /api/v1/emergency/:id/acknowledge
+    Backend-->>User: Статус инцидента: ACKNOWLEDGED
+    Rescuer->>Backend: POST /api/v1/emergency/:id/resolve { notes }
+    Backend-->>User: Статус инцидента: RESOLVED
 ```
 
-> **Важно:** Никакие промежуточные узлы, серверные базы данных или перехватчики радиоэфира не могут восстановить географические координаты из поля `ciphertext` без владения закрытым симметричным ключом группы (`GroupKey`).
+---
+
+## 4. Поток ИИ-анализа зон поиска пропавшего (SAR Search Area Flow)
+
+```mermaid
+sequenceDiagram
+    participant Rescuer as Координатор / Спасатель
+    participant UI as HikerSearch UI (src/features/hiker-search)
+    participant NextAPI as Next.js /api/search-areas
+    participant Genkit as Google Genkit Flow (src/ai)
+    participant Gemini as Gemini 2.5 Flash API
+
+    Rescuer->>UI: Выбор пропавшего участника, ввод времени пропажи и погоды
+    UI->>NextAPI: POST /api/search-areas (Zod-валидация + Rate Limit 60 rpm)
+    NextAPI->>Genkit: runFlow(suggestSearchAreas, input)
+    Genkit->>Gemini: Структурированный промпт (последняя точка, трек, рельеф, ветер)
+    Gemini-->>Genkit: JSON-полигоны вероятных секторов + confidence score + обоснование
+    Genkit-->>NextAPI: Валидированный SearchAreaResult
+    NextAPI-->>UI: 200 OK (список секторов поиска)
+    UI->>UI: Отрисовка полигонов поиска и приоритетных коридоров на карте Leaflet
+```

@@ -1,362 +1,243 @@
-# Системная архитектура Treeline Tracker (System Architecture)
+# Системная архитектура и UML-спецификация (System Architecture)
 
-**Статус документа:** `COMPLETED & UPDATED`  
-**Категория:** Архитектурная спецификация (`03-architecture`)
+**Статус документа:** `CURRENT`  
+**Категория:** Архитектура (`03-architecture`)  
+**Версия:** `0.6.0`
 
 ---
 
-## 1. Архитектурная модель C4: Контекст системы (System Context)
+## 1. Архитектурная модель
+
+Treeline Tracker построен на принципах **Hexagonal / Clean Architecture** в ядре (`src/core/`), **Feature-Sliced Design (FSD)** в пользовательском интерфейсе (`src/views/`, `src/features/`, `src/entities/`, `src/shared/`), модульного монолита на бэкенде (`backend/src/`) и независимого радио-пакета (`packages/lora-mesh/`).
+
+Ключевые инварианты архитектуры:
+- Доменный и криптографический слой `src/core/` не зависит от React, Next.js или конкретных UI-библиотек.
+- Вся работа с данными инкапсулирована за интерфейсами репозиториев (`REST`, `Drizzle/PostGIS`, `In-Memory`).
+- Зависимости между модулями ацикличны и верифицируются инструментом `deslop-please` (`npm run deslop` -> 0 ошибок).
+
+---
+
+## 2. Контекстная диаграмма (C4 Level 1 — System Context)
 
 ```mermaid
-graph TD
-    User(["👤 Пользователь / Турист"])
-    Leader(["🧭 Руководитель группы"])
-    SAR(["🚨 Спасатель / Базовый лагерь"])
+flowchart TB
+    Hiker["Турист (hiker)"]
+    Guide["Гид / Лидер (guide)"]
+    Rescuer["Спасатель SAR (rescuer)"]
+    Admin["Администратор (admin)"]
 
-    subgraph Treeline ["Система Treeline Tracker"]
-        App["Веб / Мобильный клиент Next.js"]
-        Engine["Core Domain & Security Engine"]
-        RepoLayer["Repository Container (REST & LocalStorage)"]
-    end
+    System["Treeline Tracker Platform (PWA + Express/PostGIS + LoRa Mesh)"]
 
-    BackendService["Express Standalone REST & WS Backend"]
-    PostGIS[("СУБД PostgreSQL 16 + PostGIS")]
-    MosquittoMQTT["MQTT Broker Eclipse Mosquitto 2.0"]
-    MeshNode[("Аппаратный узел LoRa Meshtastic / @treeline/lora-mesh")]
-    MockGateway["Шлюз экстренных служб SAR / 112"]
-    GeminiAI["Google Gemini 2.5 Flash AI Model (Genkit)"]
-    BRouterEngine["BRouter Hiking Routing Service"]
-    DEMService["Open-Elevation DEM Service"]
+    OSM["OpenStreetMap / OpenTopoMap (Картографические тайлы)"]
+    Gemini["Google Gemini 2.5 Flash (Genkit SAR Analytics)"]
+    LoRaHW["LoRa Mesh Transceiver (Meshtastic / MeshCore)"]
 
-    User -->|"Интерактивный UI"| App
-    App -->|"Отображение карты и статусов"| User
-    Leader -->|"Управление группой и маршрутами"| App
-    App -->|"Телеметрия отряда"| Leader
-    SAR -->|"Координация поиска"| App
-    App -->|"Сводка инцидентов"| SAR
+    Hiker -->|"Навигация, чат E2EE, SOS"| System
+    Guide -->|"Планирование маршрутов, геозоны, контроль отряда"| System
+    Rescuer -->|"Мониторинг SOS, зоны поиска SAR, закрытие инцидентов"| System
+    Admin -->|"Управление ролями, аудит, симуляция отказов"| System
 
-    App --> Engine
-    Engine --> App
-    Engine --> RepoLayer
-    RepoLayer --> Engine
-
-    RepoLayer -->|"REST API / WebSocket"| BackendService
-    BackendService -->|"SQL / Spatial GiST"| PostGIS
-    BackendService -->|"MQTT Bridge"| MosquittoMQTT
-    Engine -->|"LoRa радиоканал (WebSerial/BLE)"| MeshNode
-    MeshNode -->|"Прием пакетов Protobuf"| Engine
-    BackendService -->|"SOS оповещение"| MockGateway
-    Engine -->|"Анализ секторов поиска"| GeminiAI
-    GeminiAI -->|"Полигон вероятной зоны"| Engine
-    Engine -->|"Построение пешеходных треков"| BRouterEngine
-    BRouterEngine -->|"Геометрия троп"| Engine
-    Engine -->|"Высотный профиль SRTM"| DEMService
-    DEMService -->|"Массив высот"| Engine
+    System -->|"Загрузка и кэширование тайлов"| OSM
+    System -->|"Генерация секторов поиска"| Gemini
+    System <-->|"WebSerial / WebBLE / MQTT"| LoRaHW
 ```
 
 ---
 
-## 2. Полная диаграмма классов (UML Class Diagram)
-
-Ниже представлена детальная диаграмма классов предметной области, интерфейсов репозиториев, слоя безопасности и вспомогательных сервисов:
+## 3. Диаграмма классов доменного ядра и сервисов (UML Class Diagram)
 
 ```mermaid
 classDiagram
-    %% Domain Entities
-    class GeoCoordinate {
-        +number latitude
-        +number longitude
-        +number altitude
-        +number accuracy
-        +number speed
-        +number heading
+    direction TB
+
+    class TransportManager {
+        -transports: ITransport[]
+        -offlineQueue: OfflineQueue
+        -chaos: ChaosSimulator
+        -activeChannel: TransportType
+        +send(packet: SecurePacket): Promise~DeliveryResult~
+        +flushOfflineQueue(): Promise~number~
+        +getActiveTransport(): TransportType
+        +setMode(mode: TransportMode): void
     }
 
-    class HikerLocation {
-        +string id
-        +string hikerId
-        +string hikerName
-        +GeoCoordinate coordinates
-        +number batteryLevel
-        +Date timestamp
-        +boolean isLeader
-        +boolean isSosActive
-        +number sequenceNumber
-    }
-
-    class Group {
-        +string id
-        +string name
-        +string leaderId
-        +string passcode
-        +number safeRadiusMeters
-        +Date createdAt
-        +string status
-        +GroupMember[] members
-        +Route activeRoute
-    }
-
-    class GroupMember {
-        +string id
-        +string name
-        +string role
-        +string publicKey
-        +Date joinedAt
-        +HikerLocation lastLocation
-    }
-
-    class Route {
-        +string id
-        +string name
-        +string description
-        +GeoCoordinate[] coordinates
-        +number totalDistanceKm
-        +number elevationGainMeters
-        +number elevationLossMeters
-        +number estimatedTimeMinutes
-        +Waypoint[] waypoints
-        +Date createdAt
-    }
-
-    class Waypoint {
-        +string id
-        +string name
-        +string type
-        +GeoCoordinate coordinates
-        +string notes
-    }
-
-    class EmergencyEvent {
-        +string id
-        +string hikerId
-        +string hikerName
-        +string groupId
-        +GeoCoordinate location
-        +number batteryLevel
-        +string message
-        +string severity
-        +Date timestamp
-        +boolean isResolved
-    }
-
-    class UserIdentity {
-        +string userId
-        +string displayName
-        +string publicKey
-        +string privateKey
-        +Date createdAt
-        +Date keyRotatedAt
-    }
-
-    %% Repository Interfaces
-    class ILocationRepository {
+    class ITransport {
         <<interface>>
-        +saveLocation(HikerLocation location) Promise~void~
-        +getLatestLocation(string hikerId) Promise~HikerLocation~
-        +getLocationHistory(string hikerId, number limit) Promise~HikerLocation[]~
-        +clearLocationHistory(string hikerId) Promise~void~
+        +type: TransportType
+        +isAvailable(): boolean
+        +send(packet: SecurePacket): Promise~DeliveryResult~
+        +subscribe(handler: PacketHandler): UnsubscribeFn
     }
 
-    class IGroupRepository {
-        <<interface>>
-        +getGroups() Promise~Group[]~
-        +getGroupById(string id) Promise~Group~
-        +createGroup(Group group) Promise~Group~
-        +updateGroup(Group group) Promise~void~
-        +deleteGroup(string id) Promise~void~
+    class InternetTransport {
+        +type: TransportType
+        +isAvailable(): boolean
+        +send(packet: SecurePacket): Promise~DeliveryResult~
     }
 
-    class IRouteRepository {
-        <<interface>>
-        +getRoutes() Promise~Route[]~
-        +getRouteById(string id) Promise~Route~
-        +saveRoute(Route route) Promise~Route~
-        +deleteRoute(string id) Promise~void~
+    class MeshTransport {
+        -engine: MeshEngine
+        +type: TransportType
+        +isAvailable(): boolean
+        +send(packet: SecurePacket): Promise~DeliveryResult~
     }
 
-    class IEmergencyRepository {
-        <<interface>>
-        +triggerSos(EmergencyEvent event) Promise~void~
-        +getActiveAlerts(string groupId) Promise~EmergencyEvent[]~
-        +resolveAlert(string eventId) Promise~void~
+    class OfflineQueue {
+        -dbName: string
+        +enqueue(packet: SecurePacket, priority: Priority): Promise~void~
+        +dequeueBatch(limit: number): Promise~SecurePacket[]~
+        +ack(packetId: string): Promise~void~
+        +size(): Promise~number~
     }
 
-    %% Concrete Repositories
-    class LocalStorageLocationRepository {
-        -string storageKey
-        +saveLocation(HikerLocation location) Promise~void~
-        +getLatestLocation(string hikerId) Promise~HikerLocation~
-        +getLocationHistory(string hikerId, number limit) Promise~HikerLocation[]~
-        +clearLocationHistory(string hikerId) Promise~void~
-    }
-
-    class LocalStorageGroupRepository {
-        -string storageKey
-        +getGroups() Promise~Group[]~
-        +getGroupById(string id) Promise~Group~
-        +createGroup(Group group) Promise~Group~
-        +updateGroup(Group group) Promise~void~
-        +deleteGroup(string id) Promise~void~
-    }
-
-    class LocalStorageRouteRepository {
-        -string storageKey
-        +getRoutes() Promise~Route[]~
-        +getRouteById(string id) Promise~Route~
-        +saveRoute(Route route) Promise~Route~
-        +deleteRoute(string id) Promise~void~
-    }
-
-    class LocalStorageEmergencyRepository {
-        -string storageKey
-        +triggerSos(EmergencyEvent event) Promise~void~
-        +getActiveAlerts(string groupId) Promise~EmergencyEvent[]~
-        +resolveAlert(string eventId) Promise~void~
-    }
-
-    %% Security & Cryptography Services
     class CryptoService {
-        +generateKeyPair() Promise~KeyPair~
-        +encryptPayload(string payload, string secretKey) Promise~EncryptedData~
-        +decryptPayload(EncryptedData encrypted, string secretKey) Promise~string~
-        +signData(string data, string privateKey) Promise~string~
-    class IdentityManager {
-        +getOrCreateIdentity(string name) UserIdentity
-        +rotateIdentity(string name) UserIdentity
-        +getPublicKeyFingerprint(string publicKey) string
-        +getOrCreateGroupKey(string groupId) string
-        +setGroupKey(string groupId, string keyBase64) void
-        +getGroupKey(string groupId) string
-    }
-
-    class PrivacyFilter {
-        +apply(LocationUpdate loc, PrivacyMode mode) LocationUpdate
-        +isBroadcastAllowed(PrivacyMode mode) boolean
-        +truncate(number coord, number decimals) number
-        +addNoise(number coord, number radiusMeters) number
-    }
-
-    class ApiSecurity {
-        +checkRateLimit(NextRequest req, RateLimitOptions opts) RateLimitResult
-        +validateBody(NextRequest req, ZodSchema schema) Promise~T~
-        +handleApiError(unknown error, string defaultMessage) NextResponse
+        +generateKeyPair(): Promise~Ed25519KeyPair~
+        +generateGroupKey(): Promise~CryptoKey~
+        +encryptPayload(data: Uint8Array, key: CryptoKey): Promise~EncryptedPayload~
+        +decryptPayload(payload: EncryptedPayload, key: CryptoKey): Promise~Uint8Array~
+        +sign(data: Uint8Array, privateKey: CryptoKey): Promise~string~
+        +verify(data: Uint8Array, signature: string, publicKey: CryptoKey): Promise~boolean~
     }
 
     class ReplayProtection {
-        -Map~string, number~ sequenceCounters
-        +validateSequence(string senderId, number sequence) boolean
-        +recordSequence(string senderId, number sequence) void
+        -windowMs: number
+        -seenIds: Map~string, number~
+        -lastSeqBySender: Map~string, number~
+        +validate(packetId: string, senderId: string, seq: number, ts: number): boolean
+        +pruneExpired(now: number): void
     }
 
-    %% Navigation & Routing Services
-    class BRouterService {
-        -string baseUrl
-        +calculateHikingRoute(GeoCoordinate start, GeoCoordinate end) Promise~GeoCoordinate[]~
+    class LocationFilter {
+        -deadbandMeters: number
+        -throttleMs: number
+        +shouldTransmit(prev: GeoPoint, next: GeoPoint, battery: number, isEmergency: boolean): boolean
+        +applyPrivacy(point: GeoPoint, mode: PrivacyMode, isEmergency: boolean): GeoPoint
+        +evaluateGeofence(point: GeoPoint, center: GeoPoint, radiusMeters: number): GeofenceStatus
     }
 
-    class ElevationService {
-        -string elevationApiUrl
-        +fetchElevations(GeoCoordinate[] points) Promise~number[]~
-        +computeElevationStats(number[] elevations, number totalDistance) ElevationStats
+    class MeshEngine {
+        -router: FloodingRouter
+        -transports: IMeshTransport[]
+        -codec: PacketCodec
+        +connect(transport: IMeshTransport): Promise~void~
+        +sendText(text: string, channel: number): Promise~void~
+        +sendPosition(lat: number, lng: number, alt: number): Promise~void~
+        +onPacket(listener: MeshListener): UnsubscribeFn
     }
 
-    class GpxExporter {
-        +exportRoutesAsGpx(Route[] routes) string
-        +parseGpx(string gpxXml) Route
+    class RestRepositoryClient {
+        -baseUrl: string
+        -tokenProvider: TokenProvider
+        +getTeams(): Promise~Team[]~
+        +getTracks(): Promise~Track[]~
+        +sendTelemetryBatch(points: TelemetryPoint[]): Promise~void~
+        +triggerSos(payload: SosRequest): Promise~EmergencyRecord~
     }
 
-    %% Relationships
-    Group "1" *-- "many" GroupMember : contains
-    Group "1" o-- "0..1" Route : activeRoute
-    GroupMember "1" o-- "1" HikerLocation : lastLocation
-    Route "1" *-- "many" Waypoint : contains
-    HikerLocation "1" *-- "1" GeoCoordinate : at
+    class BackendWebSocketServer {
+        -sessions: SessionManager
+        -rooms: RoomManager
+        -rateLimiter: WsRateLimiter
+        +handleConnection(ws: WebSocket): void
+        +broadcastToRoom(roomId: string, frame: OutboundWsFrame): void
+    }
 
-    ILocationRepository <|.. LocalStorageLocationRepository : implements
-    IGroupRepository <|.. LocalStorageGroupRepository : implements
-    IRouteRepository <|.. LocalStorageRouteRepository : implements
-    IEmergencyRepository <|.. LocalStorageEmergencyRepository : implements
+    class DrizzleRepositories {
+        -db: DrizzlePgDatabase
+        +users: UserRepository
+        +teams: TeamRepository
+        +tracks: TrackRepository
+        +geofences: GeofenceRepository
+        +emergencies: EmergencyRepository
+        +telemetry: TelemetryRepository
+        +mesh: MeshRepository
+    }
 
-    LocalStorageGroupRepository ..> Group : manages
-    LocalStorageRouteRepository ..> Route : manages
-    LocalStorageLocationRepository ..> HikerLocation : manages
-    LocalStorageEmergencyRepository ..> EmergencyEvent : manages
-    IdentityManager ..> UserIdentity : manages
-    IdentityManager ..> CryptoService : uses
-    ApiSecurity ..> NextRequest : validates
+    TransportManager *-- OfflineQueue : persists unsent packets
+    TransportManager o-- ITransport : manages failover
+    ITransport <|.. InternetTransport
+    ITransport <|.. MeshTransport
+    MeshTransport --> MeshEngine : delegates radio I/O
+    TransportManager ..> CryptoService : encrypts and signs
+    TransportManager ..> ReplayProtection : validates inbound
+    LocationFilter ..> TransportManager : produces filtered updates
+    InternetTransport --> RestRepositoryClient : HTTP REST v1
+    RestRepositoryClient ..> DrizzleRepositories : via Express API
+    BackendWebSocketServer --> DrizzleRepositories : reads and persists
 ```
 
 ---
 
-## 3. Архитектура слоев (Layered Separation)
+## 4. Диаграмма компонентов (UML Component Diagram)
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        1. Presentation Layer (UI)                      │
-│   - React 18 Components & Views (Map, Chat, Routes, Lost Hiker, SOS)  │
-│   - ViewModels, UI State, Theme & Responsive Layout                    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Calls
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                    2. Application & Coordination Layer                 │
-│   - Expedition Manager, Safety Controller, Simulation Orchestrator     │
-│   - Observability & Logging Service                                    │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Uses
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                         3. Pure Domain Layer                           │
-│   - Entities: LocationUpdate, Group, Member, Route, EmergencyEvent     │
-│   - Value Objects: GeoCoordinate, BatteryLevel, SequenceNumber         │
-│   - Business Rules: Geofence checking, Pace analysis, Retention policy │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Encrypts / Signs
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                          4. Security Layer                             │
-│   - Key Pair Generation & Identity (Ed25519)                           │
-│   - Authenticated Encryption (AES-GCM / ChaCha20-Poly1305)             │
-│   - Replay Protection & Sequence Validation                            │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Persists / Buffers
-┌───────────────────────────────────▼────────────────────────────────────┐
-│                       5. Infrastructure & Storage                      │
-│   - Repositories: IGroupRepository, IRouteRepository, IOfflineQueue    │
-│   - Production Drivers: REST API Repositories, LocalStorage, IndexedDB │
-│   - Server Stack: Express REST API, PostgreSQL 16 + PostGIS, Mosquitto │
-└────────────────────────────────────────────────────────────────────────┘
+```mermaid
+flowchart TB
+    subgraph Presentation["Presentation Layer (Next.js App Router + FSD)"]
+        Shell["App Shell & Responsive Navigation"]
+        ViewRegistry["ViewRegistry (Lazy Views + ViewErrorBoundary)"]
+        FeatureUI["Feature Modules (Map, Auth, Expedition, Routing, Profile, SAR)"]
+    end
+
+    subgraph DomainCore["Domain & Core Services (src/core)"]
+        LocationMod["Location & Geofence Engine"]
+        SecurityMod["E2EE Crypto, Identity, RBAC, AuditLogger"]
+        TransportMod["TransportManager, OfflineQueue, ChaosSimulator"]
+        RepoMod["REST Repositories & Local State"]
+    end
+
+    subgraph RadioPkg["@treeline/lora-mesh"]
+        MeshCore["MeshEngine + FloodingRouter + Dedup Cache"]
+        RadioIO["WebSerial FSM / WebBLE / MQTT / Mock"]
+    end
+
+    subgraph BackendSrv["@treeline/backend (Express + WS)"]
+        ApiMount["mountApiRoutes (/api/v1/*)"]
+        AuthSrv["Argon2id + JWT Rotation + RBAC"]
+        WsSrv["WebSocket Rooms & Handlers"]
+        DbLayer["Drizzle ORM + PostGIS (11 tables)"]
+    end
+
+    Shell --> ViewRegistry --> FeatureUI
+    FeatureUI --> LocationMod & SecurityMod & TransportMod & RepoMod
+    TransportMod --> MeshCore --> RadioIO
+    RepoMod & TransportMod -->|"HTTPS / WSS"| ApiMount & WsSrv
+    ApiMount & WsSrv --> AuthSrv --> DbLayer
 ```
 
 ---
 
-## 4. Диаграмма состояний экспедиции (Expedition State Machine)
+## 5. Диаграмма состояний экспедиции (UML State Machine Diagram)
 
 ```mermaid
 stateDiagram-v2
-    [*] --> PREPARATION: Создание группы и планирование
-    
-    PREPARATION --> ACTIVE_NORMAL: Старт похода (Все участники в геозоне)
-    
-    state ACTIVE_NORMAL {
-        [*] --> Tracking
-        Tracking --> GeofenceCheck
-        GeofenceCheck --> Tracking: В пределах радиуса
-    }
+    [*] --> PLANNING : Создание группы и маршрута
 
-    ACTIVE_NORMAL --> WARNING_OUT_OF_BOUNDS: Дистанция превышает безопасный радиус
-    WARNING_OUT_OF_BOUNDS --> ACTIVE_NORMAL: Возврат в геозону
-    
-    ACTIVE_NORMAL --> SOS_EMERGENCY: Нажатие кнопки SOS или травма
-    WARNING_OUT_OF_BOUNDS --> SOS_EMERGENCY: Сигнал SOS вне зоны
-    
-    state SOS_EMERGENCY {
-        [*] --> StrobeAlert
-        StrobeAlert --> BroadcastCoordinates
-        BroadcastCoordinates --> SAR_AI_Coordination
-    }
+    PLANNING --> ACTIVE : Старт экспедиции (guide / admin)
+    ACTIVE --> PAUSED : Привал / временная остановка
+    PAUSED --> ACTIVE : Возобновление движения
 
-    SOS_EMERGENCY --> ACTIVE_NORMAL: Отбой тревоги (Resolved)
-    
-    ACTIVE_NORMAL --> COMPLETED: Завершение маршрута
-    WARNING_OUT_OF_BOUNDS --> COMPLETED: Экстренное завершение
-    
-    COMPLETED --> [*]: Экспорт GPX и архивация данных
+    ACTIVE --> DEGRADED : Потеря интернета (переход на LoRa / OfflineQueue)
+    DEGRADED --> ACTIVE : Восстановление связи и синхронизация очереди
+
+    ACTIVE --> EMERGENCY : Сигнал SOS или критическое нарушение геозоны
+    DEGRADED --> EMERGENCY : SOS через LoRa Mesh / приоритетную очередь
+    PAUSED --> EMERGENCY : Активация SOS на стоянке
+
+    EMERGENCY --> ACKNOWLEDGED : Подтверждение принятия спасателем (rescuer)
+    ACKNOWLEDGED --> ACTIVE : Инцидент разрешен, группа продолжает маршрут
+    ACKNOWLEDGED --> COMPLETED : Эвакуация завершена
+
+    ACTIVE --> COMPLETED : Финиш маршрута и архивация трека
+    PAUSED --> COMPLETED : Досрочное завершение экспедиции
+    COMPLETED --> [*]
 ```
+
+---
+
+## 6. Инварианты отказоустойчивости и изоляции сбоев
+
+1. **Изоляция ошибок UI:** каждый экран, зарегистрированный в `src/views/navigation/view-registry.ts`, оборачивается в `ViewErrorBoundary` (`src/shared/ui/feedback/view-error-boundary.tsx`), что позволяет восстановить работу отдельной вкладки без перезагрузки всей карты или потери активной телеметрии.
+2. **Адаптивность и защита от переполнения:** боковое навигационное меню спроектировано без вертикальной прокрутки с компактным распределением элементов и безопасными отступами, исключающими наложение иконок и контролов карты.
+3. **Оптимистическая блокировка версий (OCC):** сущности `teams` и `tracks` версионируются полем `version`; конфликт параллельного редактирования возвращает `409 Conflict` вместо тихой перезаписи данных.
+4. **Двухуровневое хранилище очереди:** `OfflineQueue` использует IndexedDB (`treeline_tracker_db`), а при ограничении квот или приватном режиме браузера автоматически переключается на `localStorage` fallback.
+5. **Чистая модульность (`deslop-please`):** публичные границы пакетов и директорий проверяются в автоматическом тесте `src/test/deslop-architecture.test.ts` и скриптом `npm run deslop`.

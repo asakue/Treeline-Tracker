@@ -1,13 +1,7 @@
-import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
-import {
-  safeStorageGet,
-  safeStorageSet,
-  safeStorageReadJson,
-  clearNonCriticalUiCaches,
-  resetMemoryFallbackStorage,
-} from '@/shared/lib/resilient-storage';
+import { render, screen, fireEvent } from '@testing-library/react';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch } from '@/shared/lib/resilient-fetch';
 import { OfflineQueue } from '@/core/transport/offline-queue';
 import { TransportManager, ChaosSimulator, type TransportPacket } from '@/core/transport';
@@ -15,13 +9,13 @@ import { LocalStorageGroupRepository } from '@/core/repositories/local-storage-g
 import { LocalStorageRouteRepository } from '@/core/repositories/local-storage-route-repository';
 import { LocalStorageLocationRepository } from '@/core/repositories/local-storage-location-repository';
 import { LocalStorageEmergencyRepository } from '@/core/repositories/local-storage-emergency-repository';
-import { ViewErrorBoundary } from '@/shared/ui/view-error-boundary';
+import { ViewErrorBoundary } from '@/shared/ui/feedback/view-error-boundary';
 
 describe('Fault Tolerance & Resilience Across User Scenarios', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
-    resetMemoryFallbackStorage();
+    resilientStorage.resetMemoryFallback();
     TransportManager.clearQueue();
     ChaosSimulator.updateConfig({
       forceOfflineInternet: false,
@@ -38,7 +32,7 @@ describe('Fault Tolerance & Resilience Across User Scenarios', () => {
   describe('1. Resilient Client Storage (Corruption, QuotaExceeded, Private Mode)', () => {
     it('recovers cleanly from corrupted JSON and quarantines broken keys', () => {
       localStorage.setItem('treeline_weather_cache_v1', '{broken-json:::[');
-      const result = safeStorageReadJson('treeline_weather_cache_v1', { ok: false });
+      const result = resilientStorage.readJson('treeline_weather_cache_v1', { ok: false });
       expect(result).toEqual({ ok: false });
       expect(localStorage.getItem('treeline_weather_cache_v1')).toBeNull();
     });
@@ -62,7 +56,7 @@ describe('Fault Tolerance & Resilience Across User Scenarios', () => {
       }) as typeof window.localStorage.setItem;
 
       try {
-        const writeRes = safeStorageSet('hiker_groups_data', '[{"id":"g1"}]');
+        const writeRes = resilientStorage.set('hiker_groups_data', '[{"id":"g1"}]');
         expect(writeRes.ok).toBe(true);
         expect(writeRes.usedFallback).toBe(false);
         expect(writeRes.evictedKeys).toContain('treeline_weather_cache_v1');
@@ -93,10 +87,10 @@ describe('Fault Tolerance & Resilience Across User Scenarios', () => {
       }) as typeof window.localStorage.getItem;
 
       try {
-        const writeRes = safeStorageSet('private_mode_key', 'value-123');
+        const writeRes = resilientStorage.set('private_mode_key', 'value-123');
         expect(writeRes.ok).toBe(true);
         expect(writeRes.usedFallback).toBe(true);
-        expect(safeStorageGet('private_mode_key')).toBe('value-123');
+        expect(resilientStorage.get('private_mode_key')).toBe('value-123');
       } finally {
         window.localStorage.setItem = originalSetItem;
         window.localStorage.getItem = originalGetItem;
@@ -350,9 +344,9 @@ describe('Fault Tolerance & Resilience Across User Scenarios', () => {
       expect(localStorage.getItem('treeline_weather_cache_v1')).toBeNull();
       expect(localStorage.getItem('treeline_offline_packet_queue')).toBe('[{"id":"sos-keep"}]');
 
-      // Also verify clearNonCriticalUiCaches directly preserves critical keys
+      // Also verify resilientStorage.clearNonCriticalUiCaches directly preserves critical keys
       localStorage.setItem('treeline_battery_drain_history', '[]');
-      clearNonCriticalUiCaches();
+      resilientStorage.clearNonCriticalUiCaches();
       expect(localStorage.getItem('treeline_battery_drain_history')).toBeNull();
       expect(localStorage.getItem('treeline_offline_packet_queue')).toBe('[{"id":"sos-keep"}]');
 

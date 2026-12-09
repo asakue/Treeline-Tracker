@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import L from 'leaflet';
 import { useAppContext } from '@/entities/app';
-import { Button } from '@/shared/ui/button';
+import { Button } from '@/shared/ui/primitives/button';
 import {
   Save,
   Trash2,
@@ -28,12 +28,12 @@ import {
   Maximize2,
   Activity,
 } from 'lucide-react';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { useIsMobile } from '@/shared/hooks/use-mobile';
-import { useSidebar } from '@/shared/ui/sidebar';
+import { useSidebar } from '@/shared/ui/layout/sidebar';
 import { cn } from '@/shared/lib/utils';
 import { type Route } from '@/entities/route';
-import { MAP_LAYERS, createTileLayer } from '@/shared/lib/map-layers';
+import { MAP_LAYERS, createTileLayer } from '@/features/map/lib/map-layers';
 import {
   calculateHikingRouteSuggestions,
   type RouteSuggestion,
@@ -45,7 +45,7 @@ import {
   calculateElevationStats,
   type ElevationStats,
 } from '@/features/elevation/lib/elevation-service';
-import { Badge } from '@/shared/ui/badge';
+import { Badge } from '@/shared/ui/primitives/badge';
 import CreateRouteForm from './create-route-form';
 import RouteTerrainAnalyticsModal from './route-terrain-analytics-modal';
 import {
@@ -726,7 +726,7 @@ export default function MapRouteDrawer() {
               МОБИЛЬНАЯ ВЕРСИЯ (ОТЛИЧНАЯ, СОХРАНЕНА БЕЗ ИЗМЕНЕНИЙ)
              ======================================================== */}
           {/* Мобильная шапка */}
-          <div className="sm:hidden absolute top-3 left-3 right-20 z-[1000]">
+          <div className="sm:hidden absolute top-3 left-3 right-[108px] z-[1000]">
             <div className="bg-background/95 backdrop-blur-md px-2.5 py-1.5 rounded-lg shadow-md border border-border flex items-center justify-between gap-1.5">
               <div className="flex items-center gap-1.5 min-w-0">
                 <Mountain className="size-3.5 text-primary shrink-0" />
@@ -852,9 +852,9 @@ export default function MapRouteDrawer() {
                 className="size-8 bg-card/90 border-emerald-500/40 text-emerald-400 relative"
                 title="Анализ рельефа"
               >
-                <Activity className="size-3.5" />
+                <Activity className="size-3.5 shrink-0" />
                 {activeSuggestion?.stats.avalancheHazardM && activeSuggestion.stats.avalancheHazardM > 0 ? (
-                  <span className="absolute top-1 right-1 size-1.5 bg-rose-500 rounded-full animate-ping" />
+                  <span className="absolute top-0.5 right-0.5 size-1.5 bg-rose-500 rounded-full animate-ping pointer-events-none" />
                 ) : null}
               </Button>
             )}
@@ -907,7 +907,7 @@ export default function MapRouteDrawer() {
               ДЕСКТОПНАЯ ВЕРСИЯ (ДЛЯ ПК: ЭРГОНОМИЧНЫЙ И СТИЛЬНЫЙ ИНТЕРФЕЙС)
              ======================================================== */}
           {/* ДЕСКТОПНАЯ ВЕРХНЯЯ ШАПКА: компактная строка управления с подсказками и пресетами */}
-          <div className="hidden sm:flex absolute top-3 left-4 z-[1000] items-center gap-2.5 bg-card/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-border max-w-[calc(100vw-180px)] overflow-visible">
+          <div className="hidden sm:flex absolute top-3 left-4 z-[1000] items-center gap-2 bg-card/95 backdrop-blur-md px-3 py-1.5 rounded-xl shadow-lg border border-border max-w-[calc(100%-210px)] overflow-x-auto no-scrollbar">
             <div className="flex items-center gap-1.5 shrink-0">
               <Mountain className="size-4 text-primary shrink-0" />
               <span className="font-bold text-xs sm:text-sm text-foreground whitespace-nowrap">
@@ -1003,7 +1003,7 @@ export default function MapRouteDrawer() {
                             onClick={() => handleSelectSuggestion(variant)}
                             className={`p-2 rounded-lg border text-xs cursor-pointer transition-all flex flex-col justify-between ${
                               isSelected
-                                ? 'bg-primary/10 border-primary shadow-xs ring-1 ring-primary/40'
+                                ? 'bg-primary/10 border-primary shadow-sm ring-1 ring-primary/40'
                                 : 'bg-muted/40 hover:bg-muted/80 border-border/70'
                             }`}
                           >
@@ -1049,7 +1049,7 @@ export default function MapRouteDrawer() {
                             className={cn(
                               "flex items-center gap-1.5 px-2 py-1 rounded-lg border text-xs transition-all whitespace-nowrap cursor-pointer select-none",
                               isSelected
-                                ? "bg-primary text-primary-foreground border-primary shadow-xs font-semibold"
+                                ? "bg-primary text-primary-foreground border-primary shadow-sm font-semibold"
                                 : "bg-muted/40 hover:bg-muted/80 text-foreground border-border/70 hover:border-primary/40"
                             )}
                             title={`${variant.name} (${variant.stats.distanceKm} км, +${variant.stats.ascentM}м)`}
@@ -1149,9 +1149,9 @@ export default function MapRouteDrawer() {
                       className="size-7 text-emerald-500 hover:text-emerald-400 hover:bg-emerald-500/10 shrink-0 relative"
                       title="Анализ рельефа, уклонов и безопасности (DIN 33466 / Тоблер)"
                     >
-                      <Activity className="size-3.5" />
+                      <Activity className="size-3.5 shrink-0" />
                       {activeSuggestion?.stats.avalancheHazardM && activeSuggestion.stats.avalancheHazardM > 0 ? (
-                        <span className="absolute top-1 right-1 size-1.5 bg-rose-500 rounded-full animate-ping" />
+                        <span className="absolute top-0.5 right-0.5 size-1.5 bg-rose-500 rounded-full animate-ping pointer-events-none" />
                       ) : null}
                     </Button>
 

@@ -7,7 +7,7 @@ import {
   Download,
   Trash2,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
+import { Button } from '@/shared/ui/primitives/button';
 import {
   Dialog,
   DialogContent,
@@ -15,10 +15,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from '@/shared/ui/dialog';
-import { Input } from '@/shared/ui/input';
-import { ScrollArea } from '@/shared/ui/scroll-area';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/shared/ui/overlays/dialog';
+import { Input } from '@/shared/ui/forms/input';
+import { ScrollArea } from '@/shared/ui/primitives/scroll-area';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { cn } from '@/shared/lib/utils';
 import { AuditLogger } from '@/core/transport/audit-logger';
 import type { AuditLogEntry } from '@/core/domain/types';

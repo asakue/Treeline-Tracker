@@ -1,7 +1,7 @@
 'use client';
 
 import { Sliders } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
+import { Button } from '@/shared/ui/primitives/button';
 import {
   Dialog,
   DialogContent,
@@ -9,11 +9,11 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from '@/shared/ui/dialog';
-import { Label } from '@/shared/ui/label';
-import { Switch } from '@/shared/ui/switch';
-import { Slider } from '@/shared/ui/slider';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/shared/ui/overlays/dialog';
+import { Label } from '@/shared/ui/primitives/label';
+import { Switch } from '@/shared/ui/forms/switch';
+import { Slider } from '@/shared/ui/forms/slider';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { ChaosSimulator, type ChaosConfig } from '@/core/transport/chaos-simulator';
 
 interface ChaosDialogProps {

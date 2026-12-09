@@ -9,7 +9,7 @@ vi.mock('next-themes', () => ({
   useTheme: () => ({ theme: 'dark', setTheme: vi.fn() }),
 }));
 
-vi.mock('@/shared/hooks/use-toast', () => ({
+vi.mock('@/shared/ui/feedback/use-toast', () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 

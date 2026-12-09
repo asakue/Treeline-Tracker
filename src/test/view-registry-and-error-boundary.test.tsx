@@ -9,8 +9,8 @@ import {
   getMobileBottomNavItems,
   getMobileDrawerItems,
   type ViewId,
-} from '@/shared/lib/view-registry';
-import { ViewErrorBoundary } from '@/shared/ui/view-error-boundary';
+} from '@/views/navigation/view-registry';
+import { ViewErrorBoundary } from '@/shared/ui/feedback/view-error-boundary';
 
 describe('View Registry (view-registry.ts)', () => {
   it('registers all core view definitions with required attributes', () => {

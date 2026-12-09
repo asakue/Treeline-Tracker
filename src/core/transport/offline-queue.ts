@@ -4,14 +4,10 @@
  * SOS priority protection under quota pressure, corruption recovery, and deduplication.
  */
 
-import { TransportPacket } from './interfaces';
-import { AuditLogger } from './audit-logger';
+import type { TransportPacket } from './interfaces';
 import { IndexedDBQueueStorage } from './indexeddb-queue-storage';
-import {
-  safeStorageGet,
-  safeStorageSet,
-  safeStorageRemove,
-} from '@/shared/lib/resilient-storage';
+import { AuditLogger } from './audit-logger';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 const QUEUE_STORAGE_KEY = 'treeline_offline_packet_queue';
 const DEDUP_CACHE_KEY = 'treeline_dedup_packet_ids';
@@ -63,7 +59,7 @@ export class OfflineQueue {
   private loadFromLocalStorage() {
     if (!this.isClient()) return;
     try {
-      const rawQueue = safeStorageGet(QUEUE_STORAGE_KEY);
+      const rawQueue = resilientStorage.get(QUEUE_STORAGE_KEY);
       if (rawQueue) {
         const parsed: unknown = JSON.parse(rawQueue);
         if (Array.isArray(parsed)) {
@@ -80,30 +76,30 @@ export class OfflineQueue {
         } else {
           // Corrupted non-array payload -> reset safely
           this.queue = [];
-          safeStorageRemove(QUEUE_STORAGE_KEY);
+          resilientStorage.remove(QUEUE_STORAGE_KEY);
         }
       }
     } catch (e) {
       console.warn('Failed to load offline queue from storage, resetting corrupted buffer:', e);
       this.queue = [];
-      safeStorageRemove(QUEUE_STORAGE_KEY);
+      resilientStorage.remove(QUEUE_STORAGE_KEY);
     }
 
     try {
-      const rawDedup = safeStorageGet(DEDUP_CACHE_KEY);
+      const rawDedup = resilientStorage.get(DEDUP_CACHE_KEY);
       if (rawDedup) {
         const arr: unknown = JSON.parse(rawDedup);
         if (Array.isArray(arr)) {
           this.sentPacketIds = new Set(arr.filter((id): id is string => typeof id === 'string'));
         } else {
           this.sentPacketIds = new Set();
-          safeStorageRemove(DEDUP_CACHE_KEY);
+          resilientStorage.remove(DEDUP_CACHE_KEY);
         }
       }
     } catch (e) {
       console.warn('Failed to load dedup cache from storage, resetting:', e);
       this.sentPacketIds = new Set();
-      safeStorageRemove(DEDUP_CACHE_KEY);
+      resilientStorage.remove(DEDUP_CACHE_KEY);
     }
   }
 
@@ -160,7 +156,7 @@ export class OfflineQueue {
 
     let attempts = 0;
     while (attempts < 10) {
-      const res = safeStorageSet(QUEUE_STORAGE_KEY, JSON.stringify(this.queue));
+      const res = resilientStorage.set(QUEUE_STORAGE_KEY, JSON.stringify(this.queue));
       if (res.ok) {
         break;
       }
@@ -178,7 +174,7 @@ export class OfflineQueue {
       attempts++;
     }
 
-    safeStorageSet(
+    resilientStorage.set(
       DEDUP_CACHE_KEY,
       JSON.stringify(Array.from(this.sentPacketIds).slice(-MAX_DEDUP_SIZE))
     );

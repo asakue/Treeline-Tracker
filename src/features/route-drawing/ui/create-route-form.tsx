@@ -12,7 +12,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogClose,
-} from '@/shared/ui/dialog';
+} from '@/shared/ui/overlays/dialog';
 import {
   Form,
   FormControl,
@@ -20,13 +20,13 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from '@/shared/ui/form';
-import { Input } from '@/shared/ui/input';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/shared/ui/forms/form';
+import { Input } from '@/shared/ui/forms/input';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import type { Route, RouteDifficulty } from '@/entities/route';
-import { Textarea } from '@/shared/ui/textarea';
+import { Textarea } from '@/shared/ui/forms/textarea';
 import { calculateRouteStats } from '@/entities/route';
 import {
   detectRouteRegion,

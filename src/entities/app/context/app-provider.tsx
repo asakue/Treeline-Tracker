@@ -1,26 +1,20 @@
 'use client';
 
-import {
+import React, {
   createContext,
-  useState,
   useContext,
+  useState,
   ReactNode,
-  useEffect,
   useCallback,
+  useEffect,
   useRef,
 } from 'react';
 import { useGroups } from '@/entities/group';
-import { useHikerDataSimulation } from '@/entities/hiker';
 import { useRoutes } from '@/entities/route';
+import { useHikerDataSimulation } from '@/entities/hiker';
 import { Rbac } from '@/core/security/rbac-service';
 import { AuditLogger } from '@/core/transport/audit-logger';
-import {
-  safeStorageGet,
-  safeStorageSet,
-  safeStorageRemove,
-  safeStorageReadJson,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch, safeParseJson } from '@/shared/lib/resilient-fetch';
 
 export type View =
@@ -142,12 +136,12 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const { updateGroupsWithSimulatedData } = groupsHook;
 
   const loadLocalProfile = useCallback(() => {
-    const parsed = safeStorageReadJson<Record<string, unknown> | null>(
+    const parsed = resilientStorage.readJson<Record<string, unknown> | null>(
       PROFILE_STORAGE_KEY,
       null,
       (v): v is Record<string, unknown> | null => v === null || isPlainRecord(v)
     );
-    const savedAvatar = safeStorageGet(AVATAR_STORAGE_KEY);
+    const savedAvatar = resilientStorage.get(AVATAR_STORAGE_KEY);
 
     if (parsed) {
       setUserProfile((prev) => ({
@@ -181,7 +175,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
     if (typeof window === 'undefined' || syncingProfileRef.current) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
 
-    const pending = safeStorageReadJson<Partial<AppUserProfile> | null>(
+    const pending = resilientStorage.readJson<Partial<AppUserProfile> | null>(
       PENDING_PROFILE_SYNC_KEY,
       null,
       (v): v is Partial<AppUserProfile> | null => v === null || isPlainRecord(v)
@@ -201,7 +195,7 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         retries: 1,
       });
       if (res.ok) {
-        safeStorageRemove(PENDING_PROFILE_SYNC_KEY);
+        resilientStorage.remove(PENDING_PROFILE_SYNC_KEY);
       }
     } catch {
       // Keep pending sync queued for next online event
@@ -327,23 +321,23 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
       const updated = { ...prev, ...data };
       if (typeof window !== 'undefined') {
         const { avatarUrl, ...profileWithoutAvatar } = updated;
-        safeStorageWriteJson(PROFILE_STORAGE_KEY, profileWithoutAvatar);
+        resilientStorage.writeJson(PROFILE_STORAGE_KEY, profileWithoutAvatar);
         if (avatarUrl) {
-          safeStorageSet(AVATAR_STORAGE_KEY, avatarUrl);
+          resilientStorage.set(AVATAR_STORAGE_KEY, avatarUrl);
         } else {
-          safeStorageRemove(AVATAR_STORAGE_KEY);
+          resilientStorage.remove(AVATAR_STORAGE_KEY);
         }
       }
       return updated;
     });
 
     const queuePendingSync = () => {
-      const existing = safeStorageReadJson<Partial<AppUserProfile>>(
+      const existing = resilientStorage.readJson<Partial<AppUserProfile>>(
         PENDING_PROFILE_SYNC_KEY,
         {},
         (v): v is Partial<AppUserProfile> => isPlainRecord(v)
       );
-      safeStorageWriteJson(PENDING_PROFILE_SYNC_KEY, { ...existing, ...data });
+      resilientStorage.writeJson(PENDING_PROFILE_SYNC_KEY, { ...existing, ...data });
     };
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {

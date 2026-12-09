@@ -5,11 +5,9 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
-import { IRepositories } from '../../repositories/interfaces.js';
-import { TokenService } from '../../auth/jwt.js';
-import { createAuthGuard, AuthenticatedRequest } from '../../middleware/auth.guard.js';
 import { validateBody } from '../../middleware/validation.js';
 import { NotFoundError } from '../../middleware/error-handler.js';
+import { RouteContext, asyncHandler, sendOk } from './context.js';
 
 const registerNodeSchema = z.object({
   nodeNum: z.number().int().positive(),
@@ -34,102 +32,64 @@ const heartbeatSchema = z.object({
   altitude: z.number().optional(),
 });
 
-export function createMeshRouter(repos: IRepositories, tokenService: TokenService): Router {
+export function registerMeshRoutes({ repos, authGuard }: RouteContext): Router {
   const router = Router();
-  const authGuard = createAuthGuard(tokenService);
 
-  // 1. List Mesh Nodes
-  router.get('/nodes', authGuard.optionalAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const { teamId, activeWithinMinutes } = req.query;
-      const nodes = await repos.mesh.list({
-        teamId: teamId as string,
-        activeWithinMinutes: activeWithinMinutes ? parseInt(activeWithinMinutes as string, 10) : undefined,
-      });
+  router.get('/nodes', authGuard.optionalAuth, asyncHandler(async (req, res) => {
+    const { teamId, activeWithinMinutes } = req.query;
+    const nodes = await repos.mesh.list({
+      teamId: teamId as string,
+      activeWithinMinutes: activeWithinMinutes ? parseInt(activeWithinMinutes as string, 10) : undefined,
+    });
+    return sendOk(res, nodes);
+  }));
 
-      return res.status(200).json({
-        success: true,
-        data: nodes,
-      });
-    } catch (err) {
-      next(err);
+  router.post('/nodes', authGuard.optionalAuth, validateBody(registerNodeSchema), asyncHandler(async (req, res) => {
+    const body = req.body;
+    const node = await repos.mesh.registerNode({
+      ...body,
+      userId: req.user?.sub || null,
+      teamId: body.teamId || null,
+      shortName: body.shortName || null,
+      longName: body.longName || null,
+      hwModel: body.hwModel || null,
+      macAddress: body.macAddress || null,
+      publicKey: body.publicKey || null,
+      batteryLevel: null,
+      voltage: null,
+      channelUtilization: null,
+      airUtilTx: null,
+      latitude: null,
+      longitude: null,
+      altitude: null,
+      lastHeard: new Date(),
+    });
+    return sendOk(res, node, 201);
+  }));
+
+  router.post('/nodes/heartbeat', authGuard.optionalAuth, validateBody(heartbeatSchema), asyncHandler(async (req, res) => {
+    const { nodeNum, ...vitals } = req.body;
+    const updated = await repos.mesh.updateHeartbeat(nodeNum, vitals);
+
+    if (!updated) {
+      throw new NotFoundError(`Mesh node ${nodeNum} not registered`, 'NODE_NOT_FOUND');
     }
-  });
 
-  // 2. Register / Bind Mesh Node
-  router.post('/nodes', authGuard.optionalAuth, validateBody(registerNodeSchema), async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const user = req.user;
-      const body = req.body;
+    return sendOk(res, {
+      nodeNum: updated.nodeNum,
+      status: 'ONLINE',
+      lastHeard: updated.lastHeard,
+    });
+  }));
 
-      const node = await repos.mesh.registerNode({
-        ...body,
-        userId: user?.sub || null,
-        teamId: body.teamId || null,
-        shortName: body.shortName || null,
-        longName: body.longName || null,
-        hwModel: body.hwModel || null,
-        macAddress: body.macAddress || null,
-        publicKey: body.publicKey || null,
-        batteryLevel: null,
-        voltage: null,
-        channelUtilization: null,
-        airUtilTx: null,
-        latitude: null,
-        longitude: null,
-        altitude: null,
-        lastHeard: new Date(),
-      });
-
-      return res.status(201).json({
-        success: true,
-        data: node,
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  // 3. Node Heartbeat (Radio metrics & position)
-  router.post('/nodes/heartbeat', authGuard.optionalAuth, validateBody(heartbeatSchema), async (req, res, next) => {
-    try {
-      const { nodeNum, ...vitals } = req.body;
-      const updated = await repos.mesh.updateHeartbeat(nodeNum, vitals);
-
-      if (!updated) {
-        throw new NotFoundError(`Mesh node ${nodeNum} not registered`, 'NODE_NOT_FOUND');
-      }
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          nodeNum: updated.nodeNum,
-          status: 'ONLINE',
-          lastHeard: updated.lastHeard,
-        },
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
-
-  // 4. Mesh Packet Logs
-  router.get('/messages', authGuard.optionalAuth, async (req, res, next) => {
-    try {
-      const { teamId, limit } = req.query;
-      const messages = await repos.mesh.getMessages({
-        teamId: teamId as string,
-        limit: limit ? parseInt(limit as string, 10) : 100,
-      });
-
-      return res.status(200).json({
-        success: true,
-        data: messages,
-      });
-    } catch (err) {
-      next(err);
-    }
-  });
+  router.get('/messages', authGuard.optionalAuth, asyncHandler(async (req, res) => {
+    const { teamId, limit } = req.query;
+    const messages = await repos.mesh.getMessages({
+      teamId: teamId as string,
+      limit: limit ? parseInt(limit as string, 10) : 100,
+    });
+    return sendOk(res, messages);
+  }));
 
   return router;
 }

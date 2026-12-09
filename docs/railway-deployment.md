@@ -1,108 +1,110 @@
-# Руководство по развертыванию Treeline Tracker на Railway 🚂
+# Развертывание Treeline Tracker на Railway и в Docker Compose
 
-В данном руководстве подробно описан пошаговый процесс развертывания полного стека **Treeline Tracker** на облачной платформе **[Railway](https://railway.com/)** с использованием GitHub-интеграции.
+**Статус документа:** `CURRENT`  
+**Категория:** Эксплуатация и развертывание (`Operations`)  
+**Версия:** `0.6.0`
 
 ---
 
-## 🏗️ Архитектура сервисов на Railway
+## 1. Архитектура развертывания (UML Deployment Diagram)
 
-Проект на Railway будет состоять из 4 взаимодействующих компонентов внутри единого проекта:
+Treeline Tracker разворачивается как самодостаточный стек из четырех сервисов без зависимости от внешних облачных BaaS:
+1. **Frontend** (`Dockerfile`, Next.js 15.5.28, порт `3000`);
+2. **Backend** (`backend/Dockerfile`, Express 4.21 + WebSocket, порт `4000`);
+3. **PostgreSQL 16 + PostGIS 3.4** (`postgis/postgis:16-3.4-alpine`, порт `5432`);
+4. **Eclipse Mosquitto 2.0** (опциональный MQTT-брокер для LoRa-шлюзов, порты `1883` и `9001`).
 
-1. **`PostgreSQL + PostGIS`** — база данных с геопространственным расширением.
-2. **`treeline-mosquitto`** — брокер сообщений MQTT (образ `eclipse-mosquitto:2.0`).
-3. **`treeline-backend`** — REST API & WebSocket сервис (сборка из `backend/Dockerfile`).
-4. **`treeline-frontend`** — веб-приложение Next.js 15 (сборка из корневого `Dockerfile`).
+```mermaid
+flowchart TB
+    Users["Браузеры / PWA пользователей"]
 
+    subgraph Platform["Railway Project / Docker Host"]
+        Frontend["Service: treeline-frontend (Next.js :3000)"]
+        Backend["Service: treeline-backend (Express + WS :4000)"]
+        DB[("Service: PostgreSQL 16 + PostGIS 3.4 (:5432)")]
+        MQTT["Service: Eclipse Mosquitto (:1883 / :9001)"]
+    end
+
+    Gemini["Google Gemini 2.5 Flash API"]
+
+    Users -->|"HTTPS"| Frontend
+    Users <-->|"HTTPS REST / WSS"| Backend
+    Frontend -->|"HTTPS Genkit"| Gemini
+    Backend -->|"Private Network TCP :5432"| DB
+    Backend <-->|"Private Network TCP :1883"| MQTT
 ```
-                    [ Пользователи / Браузер ]
-                                |
-                   HTTPS        v
-        +-----------------------------------------------+
-        |    treeline-frontend (Next.js Standalone)     |
-        +-----------------------------------------------+
-                                |
-               REST / WSS       v
-        +-----------------------------------------------+
-        |        treeline-backend (Node.js/Express)     |
-        +-----------------------------------------------+
-                 |                              |
-         SQL     v                      MQTT    v
-  +--------------------------+    +--------------------------+
-  |   PostgreSQL + PostGIS   |    |    treeline-mosquitto    |
-  +--------------------------+    +--------------------------+
+
+---
+
+## 2. Локальное развертывание через Docker Compose
+
+```bash
+# 1. Подготовить переменные окружения
+cp .env.example .env
+
+# 2. Заполнить обязательные секреты (JWT_SECRET, POSTGRES_PASSWORD, GEMINI_API_KEY)
+# 3. Собрать и запустить все 4 контейнера
+docker compose up --build -d
+
+# 4. Проверить статус сервисов и healthcheck бэкенда
+docker compose ps
+curl -s http://localhost:4000/health
 ```
 
----
-
-## 📋 Пошаговая инструкция развертывания
-
-### Шаг 1. Создание проекта на Railway
-1. Авторизуйтесь на сайте [Railway.com](https://railway.com/) через ваш GitHub-аккаунт.
-2. Нажмите кнопку **«New Project»** (или «+ New»).
+Файл `docker-compose.yml` автоматически монтирует `backend/schema.sql` в `/docker-entrypoint-initdb.d/01-schema.sql` при первичной инициализации базы данных, создавая расширения `uuid-ossp`, `postgis`, все 11 таблиц, GiST-индексы и партиции `telemetry_2026` / `telemetry_default`.
 
 ---
 
-### Шаг 2. Добавление базы данных PostgreSQL с PostGIS
-> **Важно:** Стандартный плагин PostgreSQL в Railway не содержит бинарных файлов расширения PostGIS. Поэтому базу данных создаем через официальный шаблон **PostGIS** или Docker-образ:
+## 3. Пошаговое развертывание на Railway
 
-1. В меню добавления нажмите **«+ New»** ➔ выберите **«Template»** (или найдите в поиске «PostGIS»).
-2. Выберите проверенный шаблон **PostGIS** (образ `postgis/postgis:16-master` / `postgis/postgis:16-3.4-alpine`).
-3. Шаблон автоматически подключит постоянный том (`/var/lib/postgresql/data`) и инициализирует переменные окружения (`DATABASE_PRIVATE_URL`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`).
-4. Расширение PostGIS уже предустановлено и готово к работе! Таблицы и начальные данные инициализируются автоматически при первом запуске бэкенда.
+### Шаг 1. Подготовка проекта и базы данных PostGIS
+1. Создайте новый проект в Railway и подключите репозиторий `Treeline-Tracker`.
+2. Добавьте сервис **PostgreSQL** на базе образа с PostGIS (`postgis/postgis:16-3.4-alpine`) либо активируйте расширение `postgis` в базе данных.
+3. Примените схему `backend/schema.sql` к созданной базе данных:
 
----
+```bash
+psql "$DATABASE_URL" -f backend/schema.sql
+```
 
-### Шаг 3. Добавление MQTT-брокера (Mosquitto)
-1. В том же проекте нажмите **«+ New» ➔ «Docker Image»**.
-2. Введите название официального образа:
-   ```text
-   eclipse-mosquitto:2.0
-   ```
-3. Переименуйте созданный сервис в `mosquitto`.
-4. В настройках сервиса (**Settings**) создайте приватный сетевой домен (**Networking ➔ Private Networking**). Брокер будет доступен бэкенду по внутренней сети на порту `1883`.
+### Шаг 2. Развертывание Backend (`@treeline/backend`)
+1. Создайте сервис в Railway, укажите Dockerfile: `backend/Dockerfile` (контекст сборки — корень репозитория).
+2. Настройте переменные окружения:
 
----
+| Переменная | Обязательность | Описание |
+|---|---|---|
+| `NODE_ENV` | Да | `production` |
+| `PORT` | Да | `4000` (или порт, назначаемый Railway) |
+| `DATABASE_URL` | Да | Строка подключения PostgreSQL + PostGIS |
+| `JWT_SECRET` | Да | Криптостойкий секрет (>= 32 байта) для подписи Access JWT |
+| `JWT_REFRESH_SECRET` | Да | Отдельный криптостойкий секрет для Refresh-токенов |
+| `CORS_ORIGIN` | Да | Публичный HTTPS-домен фронтенда |
+| `MQTT_BROKER_URL` | Опционально | `mqtt://<mosquitto-host>:1883` для LoRa-шлюза |
 
-### Шаг 4. Добавление сервиса бэкенда (`treeline-backend`)
-1. Нажмите **«+ New» ➔ «GitHub Repo»** и выберите репозиторий `Treeline-Tracker`.
-2. Переименуйте сервис в `treeline-backend`.
-3. Откройте **Settings** сервиса:
-   - В блоке **Build**:
-     - **Dockerfile Path:** укажите `backend/Dockerfile`
-     - **Root Directory:** оставьте `/` (так как Dockerfile использует контекст всего монорепозитория).
-4. Перейдите во вкладку **Variables** и добавьте переменные:
-   ```env
-   PORT=4000
-   DATABASE_URL=${{Postgres.DATABASE_URL}}
-   JWT_SECRET=super_secret_secure_key_treeline_prod_2026_jwt_token_auth
-   JWT_REFRESH_SECRET=super_secret_secure_key_treeline_prod_2026_refresh_token
-   MQTT_BROKER_URL=mqtt://${{mosquitto.RAILWAY_PRIVATE_DOMAIN}}:1883
-   CORS_ORIGIN=*
-   ```
-5. Во вкладке **Settings ➔ Networking** нажмите **«Generate Domain»** для получения публичного URL (например, `treeline-backend-production.up.railway.app`).
+3. Включите публичный домен Railway и настройте Healthcheck Path: `/health`.
 
----
+### Шаг 3. Развертывание Frontend (`Next.js`)
+1. Создайте второй сервис в том же проекте Railway с корневым `Dockerfile`.
+2. Настройте переменные окружения:
 
-### Шаг 5. Добавление сервиса фронтенда (`treeline-frontend`)
-1. Нажмите **«+ New» ➔ «GitHub Repo»** и снова выберите `Treeline-Tracker`.
-2. Переименуйте сервис в `treeline-frontend`.
-3. В **Settings**:
-   - **Dockerfile Path:** оставьте по умолчанию `Dockerfile` (корневой Dockerfile проекта).
-   - **Root Directory:** оставьте `/`.
-4. Во вкладке **Variables** укажите адрес бэкенда:
-   ```env
-   PORT=3000
-   NEXT_PUBLIC_API_URL=https://${{treeline-backend.RAILWAY_PUBLIC_DOMAIN}}/api/v1
-   NEXT_PUBLIC_WS_URL=wss://${{treeline-backend.RAILWAY_PUBLIC_DOMAIN}}/ws
-   NEXT_PUBLIC_STORAGE_MODE=rest
-   ```
-   *(Если требуется ИИ для поиска пропавших, добавьте переменную `GEMINI_API_KEY=ваш_ключ`).*
-5. Во вкладке **Settings ➔ Networking** нажмите **«Generate Domain»** для получения публичного веб-адреса (например, `treeline-tracker.up.railway.app`).
+| Переменная | Обязательность | Описание |
+|---|---|---|
+| `NODE_ENV` | Да | `production` |
+| `PORT` | Да | `3000` |
+| `NEXT_PUBLIC_API_URL` | Да | Публичный URL бэкенда (например, `https://api.example.up.railway.app/api/v1`) |
+| `NEXT_PUBLIC_WS_URL` | Да | Публичный WSS URL бэкенда (например, `wss://api.example.up.railway.app/ws`) |
+| `GEMINI_API_KEY` | Опционально | Ключ Google AI для SAR-анализа зон поиска (Genkit) |
+
+### Шаг 4. (Опционально) Развертывание MQTT-брокера Mosquitto
+1. Добавьте сервис из Docker-образа `eclipse-mosquitto:2`.
+2. Подключите конфигурацию из `infra/mosquitto/mosquitto.conf` и пробросьте внутренний порт `1883` для бэкенда.
 
 ---
 
-### Шаг 6. Проверка работы
-1. Перейдите по полученному публичному адресу фронтенда.
-2. В строке состояния экспедиции убедитесь, что индикатор связи показывает **«Интернет»** или **«REST API»**.
-3. Зарегистрируйте аккаунт и проверьте создание команды и отображение тактической карты.
+## 4. Чек-лист проверки после деплоя
 
+- [ ] `GET https://<backend-domain>/health` возвращает `200 OK` и подтверждает подключение к БД.
+- [ ] `POST /api/v1/auth/register` и `POST /api/v1/auth/login` выдают валидные Access/Refresh токены.
+- [ ] Подключение к `wss://<backend-domain>/ws` успешно проходит фрейм `AUTH` и подписку на комнаты.
+- [ ] Карта Leaflet загружает тайлы OpenStreetMap / OpenTopoMap, Service Worker регистрируется без ошибок.
+- [ ] Создание маршрута и геозоны сохраняется в PostGIS и переживает перезапуск контейнера бэкенда.
+- [ ] HTTP-заголовки ответа включают OWASP-политики (`Strict-Transport-Security`, `X-Content-Type-Options`, `X-Frame-Options`, CSP).

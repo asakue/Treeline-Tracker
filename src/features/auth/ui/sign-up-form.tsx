@@ -2,10 +2,10 @@
 
 import React, { useState } from 'react';
 import { Mail, Lock, User, Radio, ArrowLeft, Shield, AlertCircle, CheckCircle2 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';
 

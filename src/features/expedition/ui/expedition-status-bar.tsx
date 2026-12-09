@@ -13,7 +13,7 @@ import {
   Moon,
 } from 'lucide-react';
 import { useTheme } from 'next-themes';
-import { Button } from '@/shared/ui/button';
+import { Button } from '@/shared/ui/primitives/button';
 import { TransportManager } from '@/core/transport';
 import { ChaosSimulator, type ChaosConfig } from '@/core/transport/chaos-simulator';
 import { AuditLogger } from '@/core/transport/audit-logger';
@@ -217,7 +217,7 @@ export default function ExpeditionStatusBar() {
 
   return (
     <>
-      <header className="h-12 bg-card/95 backdrop-blur-md border-b border-border px-2.5 sm:px-4 flex items-center justify-between gap-2 shrink-0 z-30 select-none">
+      <header className="h-12 bg-card/95 backdrop-blur-md border-b border-border px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2 shrink-0 z-30 select-none min-w-0 overflow-hidden">
         {/* Left Telemetry: Active Channel, GPS, Battery */}
         <TelemetryIndicators
           transportStatus={transportStatus}
@@ -228,7 +228,7 @@ export default function ExpeditionStatusBar() {
         />
 
         {/* Center Contextual Role Operations HUD */}
-        <div className="hidden lg:flex items-center">
+        <div className="hidden xl:flex items-center min-w-0 shrink">
           <RoleActionHud
             onOpenChaos={() => setIsChaosModalOpen(true)}
             onOpenAudit={() => setIsAuditModalOpen(true)}
@@ -241,14 +241,14 @@ export default function ExpeditionStatusBar() {
             variant="outline"
             size="sm"
             onClick={() => setIsAuthModalOpen(true)}
-            className="h-8 px-2.5 text-xs gap-1.5 border-border bg-secondary/40 hover:bg-secondary text-foreground font-medium"
+            className="h-8 px-2 sm:px-2.5 text-xs gap-1.5 border-border bg-secondary/40 hover:bg-secondary text-foreground font-medium shrink-0"
             title="Переключить роль (Турист, Инструктор, Спасатель, Администратор)"
           >
             <RoleIcon className="size-3.5 text-primary shrink-0" />
-            <span className="max-w-[76px] sm:max-w-none truncate">
+            <span className="hidden xs:inline max-w-[76px] sm:max-w-none truncate">
               {ROLE_PERMISSIONS[session.role].label.split(' ')[0]}
             </span>
-            <ChevronDown className="size-3 text-muted-foreground hidden sm:inline" />
+            <ChevronDown className="size-3 text-muted-foreground hidden sm:inline shrink-0" />
           </Button>
 
           {mounted && (
@@ -264,9 +264,9 @@ export default function ExpeditionStatusBar() {
               }
             >
               {resolvedTheme === 'dark' ? (
-                <Sun className="size-4" />
+                <Sun className="size-4 shrink-0" />
               ) : (
-                <Moon className="size-4" />
+                <Moon className="size-4 shrink-0" />
               )}
               <span className="sr-only">Переключить тему</span>
             </Button>
@@ -282,7 +282,7 @@ export default function ExpeditionStatusBar() {
             )}
             title="Симулятор отказов связи (Хаос-тестирование)"
           >
-            <Sliders className="size-4" />
+            <Sliders className="size-4 shrink-0" />
             <span className="sr-only">Хаос-симулятор</span>
           </Button>
 
@@ -293,9 +293,9 @@ export default function ExpeditionStatusBar() {
             className="size-8 text-muted-foreground hover:text-foreground shrink-0 relative"
             title="Журнал аудита безопасности и транспорта"
           >
-            <Terminal className="size-4" />
+            <Terminal className="size-4 shrink-0" />
             {auditEntries.length > 0 && (
-              <span className="absolute top-1.5 right-1.5 size-1.5 rounded-full bg-primary" />
+              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary pointer-events-none" />
             )}
             <span className="sr-only">Журнал событий</span>
           </Button>

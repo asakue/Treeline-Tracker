@@ -8,8 +8,8 @@ import { z } from 'zod';
 import {
   suggestSearchAreas,
   type SuggestSearchAreasOutput,
-} from '@/shared/api/suggest-search-areas-for-lost-hiker';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/features/hiker-search/api/suggest-search-areas-for-lost-hiker';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import {
   Form,
   FormControl,
@@ -17,12 +17,12 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from '@/shared/ui/form';
-import { Input } from '@/shared/ui/input';
-import { Textarea } from '@/shared/ui/textarea';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/card';
+} from '@/shared/ui/forms/form';
+import { Input } from '@/shared/ui/forms/input';
+import { Textarea } from '@/shared/ui/forms/textarea';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/primitives/card';
 import {
   Loader2,
   Map,

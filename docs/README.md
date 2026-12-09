@@ -1,76 +1,72 @@
-# Документация Treeline Tracker
+# Инженерная документация Treeline Tracker
 
-**Treeline Tracker** — Защищенная распределенная система обеспечения безопасности, мониторинга и координации туристических групп в условиях дикой природы с гибридным транспортом передачи данных (Internet / Mesh-сети LoRa) и содействием поисково-спасательным операциям (SAR).
-
----
-
-## 🧭 Навигация по разделам
-
-### 📐 [Главная архитектурная спецификация](./architecture.md)
-* [Архитектура системы, C4, RBAC, Схемы PostGIS, Real-time WebSockets, LoRa Mesh и ИИ](./architecture.md)
-
-### [00. Аудит репозитория (Audit)](./00-audit/)
-* [Аудит репозитория и анализ технического долга](./00-audit/repository-audit.md) — детальный анализ исходного кода, выявление дубликатов, оценка безопасности и статусов компонентов.
-
-### [01. О продукте (Product)](./01-product/)
-* [Команда проекта](./01-product/team.md) — профиль команды (Даниил, Александр, Кирилл), зоны ответственности и инженерные принципы.
-* [Проблема](./01-product/problem.md) — вызовы безопасности в дикой природе, слепые зоны сотовой связи и риски приватности.
-* [Видение](./01-product/vision.md) — концепция privacy-preserving outdoor safety платформы.
-* [Границы и область охвата](./01-product/scope.md) — разграничение реальной функциональности, симуляции и физического оборудования.
-* [Персоны пользователей](./01-product/personas.md) — профили пользователей (руководитель похода, участник, координатор спасательных работ).
-* [Сценарии использования (Use Cases)](./01-product/use-cases.md) — детальное описание основных пользовательских сценариев.
-
-### [02. Требования (Requirements)](./02-requirements/)
-* [Функциональные требования](./02-requirements/functional.md) — спецификация требований `FR-001` – `FR-032`.
-* [Нефункциональные требования](./02-requirements/non-functional.md) — безопасность, производительность, надежность `NFR-001` – `NFR-017`.
-* [Критерии приемки (Acceptance Criteria)](./02-requirements/acceptance-criteria.md) — критерии готовности фич по Definition of Done.
-
-### [03. Архитектура системы (Architecture)](./03-architecture/)
-* [Системная архитектура](./03-architecture/system.md) — многоуровневая архитектура C4 (Клиент, Бэкенд, PostGIS, MQTT, LoRa Mesh).
-* [Фронтенд-архитектура](./03-architecture/frontend.md) — модульный реестр экранов View Registry, ViewErrorBoundary, физика рельефа и Leaflet.
-* [Бэкенд и хранение данных](./03-architecture/backend.md) — архитектура Express, Drizzle ORM, пространственные запросы PostGIS, REST-репозитории, WebSocket engine.
-* [Развертывание на Railway](./railway-deployment.md) — пошаговое руководство по облачному деплою стека на платформе Railway.
-* [Коммуникационный слой](./03-architecture/communication.md) — Transport Manager, многоканальная модель: HTTPS REST ➔ WSS ➔ LoRa Mesh ➔ Оффлайн-очередь IndexedDB.
-* [Потоки данных (Data Flow)](./03-architecture/data-flow.md) — схемы прохождения пакетов от GPS-приемника до отображения на тактической карте.
-* **[Архитектурные решения (ADR)](./03-architecture/adr/):**
-  * [ADR-001: Выбор Next.js App Router](./03-architecture/adr/ADR-001-why-nextjs.md)
-  * [ADR-002: Выбор Leaflet](./03-architecture/adr/ADR-002-why-leaflet.md)
-  * [ADR-003: Репозиторный паттерн хранилищ (Устарело, см. ADR-012)](./03-architecture/adr/ADR-003-why-firebase-and-mock-repositories.md)
-  * [ADR-004: Использование спецификации MeshCore / Meshtastic](./03-architecture/adr/ADR-004-why-meshcore.md)
-  * [ADR-005: Гибридный транспорт и отказоустойчивость (Failover)](./03-architecture/adr/ADR-005-hybrid-connectivity-and-failover.md)
-  * [ADR-006: Стратегия сквозного шифрования (E2EE)](./03-architecture/adr/ADR-006-encryption-strategy.md)
-  * [ADR-007: Политика хранения и минимизации геоданных](./03-architecture/adr/ADR-007-location-retention-policy.md)
-  * [ADR-008: ИИ как система поддержки принятия решений (Decision Support)](./03-architecture/adr/ADR-008-ai-as-decision-support.md)
-  * [ADR-009: Архитектура детерминированного симулятора](./03-architecture/adr/ADR-009-simulation-architecture.md)
-  * [ADR-010: Автономное определение региона и физико-рельефная классификация](./03-architecture/adr/ADR-010-autonomous-terrain-and-geographic-classification.md)
-  * [ADR-011: Модульный реестр экранов View Registry и изоляция сбоев](./03-architecture/adr/ADR-011-view-registry-and-error-isolation.md)
-  * [ADR-012: Миграция на собственный бэкенд PostgreSQL/PostGIS, REST и WebSockets](./03-architecture/adr/ADR-012-self-hosted-postgis-and-rest-migration.md)
-
-### [04. Безопасность и Приватность (Security & Privacy)](./04-security/)
-* [Модель угроз (Threat Model)](./04-security/threat-model.md) — классификация ассетов, акторов, защита секретов и гардрейлы ИИ.
-* [Идентификация и RBAC-модель](./04-security/identity.md) — роли пользователей (`hiker`, `guide`, `rescuer`, `admin`), JWT-сессии, Argon2 и Web Crypto.
-* [Политика приватности геоданных](./04-security/privacy.md) — минимизация, режимы приватности (`NORMAL`, `REDUCED`, `STEALTH`) и очистка истории.
-* [Спецификация шифрования](./04-security/encryption.md) — структура EncryptedPacket, nonce, authTag, цифровая подпись Ed25519.
-* [Управление ключами (Key Management)](./04-security/key-management.md) — обмен групповыми ключами AES-256-GCM и жизненный цикл.
-
-### [05. Mesh-сети и исследование MeshCore (MeshCore Research)](./05-mesh/)
-* [Исследование MeshCore и Meshtastic](./05-mesh/meshcore-research.md) — анализ протокола, пакетная модель, топология, аппаратно-программные интерфейсы WebSerial / WebBluetooth.
-
-### [09. Управление проектом (Project Management)](./09-project-management/)
-* [Дорожная карта (Roadmap)](./09-project-management/roadmap.md) — фазы 0–8 (включая Фазу 6: PostGIS бэкенд и LoRa Mesh подсистему).
-* [Бэклог задач (Backlog)](./09-project-management/backlog.md) — детальный реестр задач с приоритетами и критериями приемки.
-* [Матрица прослеживаемости (Traceability Matrix)](./09-project-management/traceability-matrix.md) — связка: Требование ➔ Архитектура ➔ Код ➔ Тест ➔ Документ.
+Добро пожаловать в центральный реестр проектной и архитектурной документации **Treeline Tracker** (версия **0.6.0**). Документация поддерживается в актуальном соответствии с кодовой базой монорепозитория (`src/`, `backend/`, `packages/lora-mesh/`), схемой PostgreSQL 16 / PostGIS 3.4 и автоматизированным набором проверок (457 тестов + `deslop-please`).
 
 ---
 
-## 🏷️ Статусы компонентов и функциональности
+## 0. Аудит и исходное состояние
+- [Комплексный аудит репозитория и технологического стека](./00-audit/repository-audit.md)
+- [Сводная архитектура и ER-схема базы данных](./architecture.md)
 
-| Статус | Значение |
-|---|---|
-| `IMPLEMENTED` | Реализовано в коде и полностью функционально |
-| `SIMULATED` | Работает через программную симуляцию/эмуляцию |
-| `PROTOTYPE` | Работающий прототип / концепт с известными ограничениями |
-| `RESEARCH` | Проведено техническое исследование / анализ |
-| `PLANNED` | Запланировано к разработке в будущих фазах |
-| `NOT_IMPLEMENTED` | Осознанно не реализовано в текущей версии |
-| `OUT_OF_SCOPE` | Выходит за рамки учебного/инженерного прототипа |
+## 1. Продуктовая спецификация (Product)
+- [Видение продукта и ценностное предложение (Vision)](./01-product/vision.md)
+- [Границы проекта и матрица зрелости (Project Scope)](./01-product/scope.md)
+- [Сценарии использования: UML Use-Case и Sequence-диаграммы](./01-product/use-cases.md)
+- [Команда, роли и ответственность](./01-product/team.md)
+- [Исходный дизайн-бриф (Blueprint)](./blueprint.md)
+
+## 2. Требования и критерии приемки (Requirements)
+- [Функциональные требования (FR-001 .. FR-035)](./02-requirements/functional.md)
+- [Нефункциональные требования (NFR-001 .. NFR-018)](./02-requirements/non-functional.md)
+- [Критерии приемки и Definition of Done (AC-01 .. AC-12)](./02-requirements/acceptance-criteria.md)
+
+## 3. Архитектура и проектирование (Architecture & UML)
+- [Системная архитектура: C4, UML Class, Component, State Machine, Deployment](./03-architecture/system.md)
+- [Архитектура фронтенда: Next.js 15, FSD, ViewRegistry, валидация и адаптивный UI](./03-architecture/frontend.md)
+- [Архитектура бэкенда: Express, Drizzle ORM, PostGIS (11 таблиц), REST API v1, WebSocket](./03-architecture/backend.md)
+- [Транспортный стек, Failover, Store-and-Forward и LoRa Mesh (`@treeline/lora-mesh`)](./03-architecture/communication.md)
+- [Потоки данных и UML Sequence-диаграммы (Auth, E2EE Telemetry, SOS, LoRa, AI SAR)](./03-architecture/data-flow.md)
+- **Архитектурные решения (ADR):**
+  - [ADR-001: Выбор Next.js (App Router)](./03-architecture/adr/ADR-001-why-nextjs.md)
+  - [ADR-002: Выбор картографического движка Leaflet](./03-architecture/adr/ADR-002-why-leaflet.md)
+  - [ADR-003: Репозиторный паттерн хранилищ (устарело, заменено ADR-012)](./03-architecture/adr/ADR-003-why-firebase-and-mock-repositories.md)
+  - [ADR-004: Выбор протокола радиосвязи LoRa / MeshCore](./03-architecture/adr/ADR-004-why-meshcore.md)
+  - [ADR-005: Гибридная связность и каскадный failover](./03-architecture/adr/ADR-005-hybrid-connectivity-and-failover.md)
+  - [ADR-006: Стратегия сквозного шифрования (E2EE)](./03-architecture/adr/ADR-006-encryption-strategy.md)
+  - [ADR-007: Политика хранения и минимизации геоданных](./03-architecture/adr/ADR-007-location-retention-policy.md)
+  - [ADR-008: ИИ как система поддержки принятия решений (SAR Decision Support)](./03-architecture/adr/ADR-008-ai-as-decision-support.md)
+  - [ADR-009: Архитектура модуля симуляции и тестирования (Chaos Simulator)](./03-architecture/adr/ADR-009-simulation-architecture.md)
+  - [ADR-010: Автономный анализ рельефа и классификация маршрутов](./03-architecture/adr/ADR-010-autonomous-terrain-and-geographic-classification.md)
+  - [ADR-011: Реестр представлений (ViewRegistry) и изоляция сбоев](./03-architecture/adr/ADR-011-view-registry-and-error-isolation.md)
+  - [ADR-012: Миграция на Self-Hosted PostgreSQL/PostGIS и REST/WebSocket](./03-architecture/adr/ADR-012-self-hosted-postgis-and-rest-migration.md)
+
+## 4. Информационная безопасность и криптография (Security)
+- [Модель угроз (STRIDE Threat Model)](./04-security/threat-model.md)
+- [Спецификация шифрования и аутентификации пакетов (AES-256-GCM, Ed25519)](./04-security/encryption.md)
+- [Управление ключами (Key Management & Rotation)](./04-security/key-management.md)
+- [Идентификация, JWT-ротация, RBAC и TOTP MFA](./04-security/identity.md)
+- [Приватность и минимизация данных (Geohash & Emergency Bypass)](./04-security/privacy.md)
+
+## 5. Радиосвязь и Mesh-сети (LoRa / MeshCore)
+- [Исследование протоколов MeshCore / Meshtastic и BLE/Serial Companion](./05-mesh/meshcore-research.md)
+
+## 6. Развертывание и эксплуатация (Operations & Deployment)
+- [Руководство по развертыванию на Railway и в Docker Compose](./railway-deployment.md)
+
+## 7. Управление проектом и прослеживаемость (Project Management)
+- [Дорожная карта развития (Roadmap)](./09-project-management/roadmap.md)
+- [Бэклог задач и статус исполнения (Backlog)](./09-project-management/backlog.md)
+- [Матрица прослеживаемости требований (Traceability Matrix)](./09-project-management/traceability-matrix.md)
+
+---
+
+## Сводный статус документации
+
+| Раздел | Актуальная версия | Диаграммы UML / ER | Статус |
+|---|---|---|---|
+| Архитектура (`architecture.md`, `03-architecture/`) | 0.6.0 | C4, ER (11 таблиц), Class, Component, Sequence, State, Deployment | Актуально |
+| Продукт (`01-product/`) | 0.6.0 | Use-Case, Sequence | Актуально |
+| Требования (`02-requirements/`) | 0.6.0 | Матрица приемки и DoD | Актуально |
+| Безопасность (`04-security/`) | 0.6.0 | Auth & E2EE Sequence, STRIDE | Актуально |
+| Mesh и развертывание (`05-mesh/`, `railway-deployment.md`) | 0.6.0 | WebSerial FSM, Deployment | Актуально |
+| Управление проектом (`09-project-management/`) | 0.6.0 | Roadmap, Backlog, Traceability | Актуально |

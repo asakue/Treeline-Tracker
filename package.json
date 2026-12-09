@@ -17,6 +17,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "tsx tests/e2e/runner.ts",
+    "deslop": "node scripts/deslop-check.mjs",
     "analyze": "ANALYZE=true npm run build",
     "security:scan": "node scripts/secret-scan.mjs",
     "hooks:install": "git config core.hooksPath .githooks"

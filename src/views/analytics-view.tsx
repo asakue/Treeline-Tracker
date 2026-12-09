@@ -7,12 +7,12 @@ import {
   CardHeader,
   CardTitle,
   CardDescription,
-} from '@/shared/ui/card';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { Separator } from '@/shared/ui/separator';
+} from '@/shared/ui/primitives/card';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { Separator } from '@/shared/ui/primitives/separator';
 import {
   Table,
   TableBody,
@@ -20,15 +20,15 @@ import {
   TableHead,
   TableHeader,
   TableRow,
-} from '@/shared/ui/table';
+} from '@/shared/ui/layout/table';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/shared/ui/select';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
+} from '@/shared/ui/forms/select';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
 import {
   BarChart,
   Bar,
@@ -66,7 +66,7 @@ import {
   RotateCcw,
 } from 'lucide-react';
 import { useAppContext } from '@/entities/app';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import type { Group, Route, RouteDifficulty, Member } from '@/core/domain/types';
 
 /**

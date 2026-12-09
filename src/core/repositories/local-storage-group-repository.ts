@@ -8,10 +8,7 @@ import type { IGroupRepository } from './interfaces';
 import type { Group, Member, LocationUpdate } from '../domain/types';
 import { GroupSchema } from '../domain/schemas';
 import { Rbac } from '../security/rbac-service';
-import {
-  safeStorageGet,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch, safeParseJson, toApiUrl } from '@/shared/lib/resilient-fetch';
 
 const STORAGE_KEY = 'hiker_groups_data';
@@ -64,7 +61,7 @@ export class LocalStorageGroupRepository implements IGroupRepository {
     }
 
     try {
-      const raw = safeStorageGet(STORAGE_KEY);
+      const raw = resilientStorage.get(STORAGE_KEY);
       if (raw !== null) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -287,7 +284,7 @@ export class LocalStorageGroupRepository implements IGroupRepository {
 
   private save(groups: Group[]): void {
     if (!this.isClient()) return;
-    const res = safeStorageWriteJson(STORAGE_KEY, groups);
+    const res = resilientStorage.writeJson(STORAGE_KEY, groups);
     if (!res.ok) {
       console.warn('Groups saved in fallback memory due to storage quota limit.');
     }

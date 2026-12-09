@@ -7,9 +7,9 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/shared/ui/card';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
+} from '@/shared/ui/primitives/card';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
 import {
   Plus,
   Waypoints,
@@ -31,7 +31,7 @@ import {
   Search,
   X,
 } from 'lucide-react';
-import { Badge } from '@/shared/ui/badge';
+import { Badge } from '@/shared/ui/primitives/badge';
 import { cn } from '@/shared/lib/utils';
 import { type Route } from '@/entities/route';
 import CreateRouteForm from '@/features/route-drawing/ui/create-route-form';
@@ -45,9 +45,9 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-} from '@/shared/ui/alert-dialog';
-import { useToast } from '@/shared/hooks/use-toast';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
+} from '@/shared/ui/overlays/alert-dialog';
+import { useToast } from '@/shared/ui/feedback/use-toast';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
 
 const difficultyStyles: Record<string, string> = {
   'Легко': 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/25',

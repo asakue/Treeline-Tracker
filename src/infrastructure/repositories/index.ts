@@ -19,7 +19,13 @@ import { LocalStorageEmergencyRepository } from '@/core/repositories/local-stora
 import { LocalStorageLocationRepository } from '@/core/repositories/local-storage-location-repository';
 
 export * from '@/core/repositories/interfaces';
-export * from './rest';
+export {
+  RestGroupRepository,
+  RestRouteRepository,
+  RestEmergencyRepository,
+  RestLocationRepository,
+};
+export { BaseRestRepository } from './rest/base-rest-repository';
 export * from '@/core/repositories/local-storage-group-repository';
 export * from '@/core/repositories/local-storage-route-repository';
 export * from '@/core/repositories/local-storage-emergency-repository';

@@ -1,292 +1,251 @@
-# Treeline Tracker 🌲🛰️
+# Treeline Tracker
 
-[![CI Pipeline](https://github.com/asakue/Treeline-Tracker/actions/workflows/ci.yml/badge.svg)](https://github.com/asakue/Treeline-Tracker/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://opensource.org/licenses/MIT)
-[![Next.js](https://img.shields.io/badge/Next.js-15.5-black)](https://nextjs.org/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.x-blue)](https://www.typescriptlang.org/)
-[![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%2B%20PostGIS-16-336791.svg?logo=postgresql&logoColor=white)](https://postgis.net/)
-[![Docker](https://img.shields.io/badge/Docker%20Compose-Orchestrated-2496ED.svg?logo=docker&logoColor=white)](https://www.docker.com/)
-[![MQTT](https://img.shields.io/badge/MQTT-Mosquitto%202.0-660066.svg)](https://mosquitto.org/)
-[![Tests](https://img.shields.io/badge/Tests-431%20Passed-brightgreen)](https://github.com/asakue/Treeline-Tracker)
+**Отказоустойчивая автономная геоинформационная и тактическая веб-платформа для горного туризма, экспедиций и поисково-спасательных операций (SAR)**
 
-**Treeline Tracker** — современная защищенная программная платформа для координации туристических групп, мониторинга местоположения участников в реальном времени и содействия поисково-спасательным операциям (Search & Rescue / SAR) в условиях дикой природы, плотного лесного массива и высокогорья.
-
-Платформа построена на базе микросервисной и монорепозиторной архитектуры с гибридным транспортом: прямая работа через Интернет (REST API + WebSockets), радиосеть LoRa Meshtastic (WebSerial / WebBluetooth / MQTT), а также автономный оффлайн-режим (IndexedDB / LocalStorage) с автоматической синхронизацией.
+[![Version](https://img.shields.io/badge/Version-0.6.0-blue?style=flat-square)](#)
+[![Architecture](https://img.shields.io/badge/Architecture-Self--Hosted_PostGIS_+_WebSocket_+_LoRa-blue?style=flat-square)](#)
+[![Tests](https://img.shields.io/badge/Tests-457%20Passed%20(100%25)-success?style=flat-square)](#)
+[![Deslop](https://img.shields.io/badge/Deslop--Please-0%20Issues-brightgreen?style=flat-square)](#)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-blue?style=flat-square)](#)
+[![Next.js](https://img.shields.io/badge/Next.js-15.5.28-black?style=flat-square)](#)
+[![Database](https://img.shields.io/badge/PostgreSQL_16-PostGIS_3.4-336791?style=flat-square)](#)
+[![License](https://img.shields.io/badge/License-MIT-green?style=flat-square)](#)
 
 ---
 
-## 👥 Команда проекта (Core Team)
+## Обзор проекта
 
-Разработка ведётся студентами группы ВИС31 направления подготовки 09.03.02 «Информационные системы и технологии» в рамках дисциплины «Проектный практикум»:
-* **Даниил** — Проект-менеджер, ведущий архитектор (координация, системная архитектура, PostGIS-инфраструктура, шифрование E2EE).
-* **Александр** — Разработчик ядра и картографии (гео-алгоритмы, BRouter, высотные профили, пакетная подсистема LoRa Mesh).
-* **Кирилл** — Клиентский и серверный разработчик (REST API, WebSocket engine, оптимизация производительности, безопасность).
+**Treeline Tracker** — защищенная полнофункциональная модульная веб-платформа для навигации, координации туристических и спасательных групп в труднодоступных горных районах при нестабильном или полностью отсутствующем интернет-соединении.
 
----
+Система построена по принципу **Offline-First & Zero-Trust (Self-Hosted Stack)** и не зависит от проприетарных облачных БД (Cloud Firestore / Firebase полностью удалены, см. `ADR-012`). Архитектура объединяет клиентское Next.js-приложение (Feature-Sliced Design), независимый Express REST/WebSocket-бэкенд на **PostgreSQL 16 + PostGIS 3.4** (Drizzle ORM), MQTT-брокер **Eclipse Mosquitto**, изоморфный радио-пакет **`@treeline/lora-mesh`** (Meshtastic / MeshCore по WebSerial, Web Bluetooth и MQTT) и ИИ-модуль поиска пропавших на базе **Google Genkit + Gemini 2.5 Flash**.
 
-## 🚀 Ключевые возможности (Key Features)
-
-* **🗺️ Автономный бэкенд на PostgreSQL 16 + PostGIS:** Высокопроизводительный сервер на Node.js / Express с ORM Drizzle. Пространственные SQL-запросы (`ST_Contains`, `ST_DWithin`, `ST_MakePoint`), контроль вхождения в геозоны, отслеживание треков и пространственное индексирование без внешних облачных зависимостей.
-* **📡 Аппаратная подсистема LoRa Mesh (`@treeline/lora-mesh`):** Реализация протокола Meshtastic на чистом TypeScript: кодеки Protobuf (MeshPacket, Data, Position, NodeInfo/User, Telemetry, Waypoint), FSM-парсер WebSerial с кадровыми маркерами `0x94 0xC3`, транспорт WebBluetooth BLE GATT, мост MQTT Bridge и дедупликация пакетов.
-* **⚡ Потоковый WebSocket-движок реального времени:** Сервер комнат (rooms) с подписками на телеметрию команд, чат, проверкой heartbeat-пингов, троттлингом соединений и наивысшим приоритетом диспетчеризации для аварийных SOS-сигналов (SOS bypass).
-* **🧭 Панель состояния экспедиции (Expedition Status Bar):** Сквозной мониторинг GPS-фикса (±3–5 м), активного канала связи (`Интернет`, `MeshCore LoRa`, `Офлайн-буфер IndexedDB`), статуса E2EE и заряда аккумулятора с быстрым переключателем ролей RBAC.
-* **⛰️ Автономное геоопределение региона и типа маршрута (Zero-Select):** Сервис `detectRouteRegion` автоматически определяет горный район (Приэльбрусье, Домбай, Безенги, Красная Поляна, Алтай, Байкал, Саяны, Хибины, Камчатка, Крым, Урал, Альпы), а `autoDetectRouteType` классифицирует маршрут на «Горный» / «Равнинный» по уклону ($\ge 15^\circ$), абсолютной высоте ($\ge 900$ м) и набору высоты ($\ge 250$ м).
-* **⚡ Физиологическое моделирование энергозатрат и темпа:** Расчет расхода энергии по уравнению Alberto E. Minetti ($C = 280.5 \cdot i^5 - 58.7 \cdot i^4 - 289.2 \cdot i^3 + 60.1 \cdot i^2 + 52.8 \cdot i + 284.3$ Дж/(кг·км)), пешеходная функция Тоблера (Tobler's Hiking Function) и шкала сложности SAC (T1–T4) в модальном окне `RouteTerrainAnalyticsModal`.
-* **🧩 Модульный реестр экранов View Registry и изоляция сбоев:** Децентрализованная архитектура представлений `view-registry.ts` с динамической ленивой загрузкой (`React.lazy`), централизованной проверкой прав и изоляцией каждого экрана через `ViewErrorBoundary`. Ошибка в одном виджете не нарушает работу трекера.
-* **💾 Многоуровневый оффлайн-кэш тайлов карты и очереди:** Кэширование тайлов OpenTopoMap в IndexedDB (`treeline_map_tiles_cache`) и Service Worker (`sw.js`). Декуплированные репозитории (`RestGroupRepository`, `RestRouteRepository`, `RestEmergencyRepository`, `RestLocationRepository`) с прозрачным переключением на локальное хранилище (`LocalStorageRepository`).
-* **🛡️ Геозоны безопасности и контроль дистанции (FR-002, UC-02):** Настройка безопасного радиуса группы (50–10 000 м) и полигональных зон отчуждения. Геопространственный мониторинг PostGIS с генерацией статусов `INSIDE`, `WARNING` и `BREACH`.
-* **📡 Адаптивная фильтрация GNSS (Deadband + Throttle, FR-006):** Модуль `LocationFilter` отсекает статическое дрожание координат (< 5 м), троттлит отправку (5 с) с адаптивным энергосбережением (до 30 с при заряде $\le 15\%$), Geohash-кодированием и мгновенным байпасом для SOS.
-* **🔐 Zero-Knowledge сквозное шифрование (E2EE) и цифровая подпись:** Реализация на базе W3C Web Crypto API: аутентифицированное шифрование AES-256-GCM AEAD для сообщений и телеметрии, подпись закрытым ключом Ed25519, защита от атак воспроизведения (Anti-Replay) с монотонным счетчиком и 10-минутным окном свежести.
-* **🔐 Единый комплекс авторизации и аутентификации (`src/features/auth`):**
-  - **Вход (Sign In):** Поддержка учетных записей email/password с выпуском криптографических JWT access/refresh токенов, а также мгновенный полевой гостевой вход без необходимости подключения к сети.
-  - **Регистрация (Sign Up):** Указание позывного (Call sign) для радиоэфира LoRa, имени, email, пароля и выбор оперативной роли.
-  - **Сброс пароля (Password Reset):** Двухэтапное восстановление доступа с одноразовым криптографическим кодом подтверждения.
-  - **Сессия и безопасность (Session & 2FA):** Управление активными сессиями, проверка срока действия токенов, подтверждение двухфакторной аутентификации (MFA / TOTP) и функция безопасного экстренного стирания кэша устройства (Device Cache Wipe).
-* **🎨 Тактический дизайн-система (Unslop Design):**
-  - Полное избавление от «AI-slop» артефактов (фиолетовых градиентов, неонового свечения, смайликов в кнопках и неровных отступов).
-  - Строгая 4px пространственная сетка, матовые графитовые поверхности (`slate/zinc`), контрастная field-ready типографика и тактические статусные маркеры (`● MESH: ACTIVE`, `● GPS: 3D FIX`).
-  - Минималистичный и спокойный хром интерфейса, концентрирующий внимание на топографической карте и профиле высот.
-* **👥 Ролевая модель RBAC и адаптивный контекстный интерфейс (`RoleActionHud`):**
-  - **Турист (Hiker / Member):** Минималистичный интерфейс личной безопасности: трекинг координат, оффлайн-буфер breadcrumbs, компас/азимут, групповой чат и защищенная от случайного нажатия кнопка экстренного вызова SOS (с задержкой удержания 1.5 с).
-  - **Инструктор (Guide / Leader):** Командный пункт группы: планировщик маршрутов, редактор путевых точек, GPX-экспорт, таблица дистанции участников с контролем схода с тропы (Off-track alert), настройка геозон безопасности и рассылка пинг-опроса группы.
-  - **Спасатель (Rescuer):** Оперативный штаб ПСО: ИИ-расчет секторов поиска пропавших (SAR AI на базе Gemini), журнал входящих сигналов бедствия SOS, пеленг радиомаяков LoRa и сквозная телеметрия всех отрядов.
-  - **Администратор (Admin):** Системный узел: конфигурация частот радиоэфира LoRa Mesh (433 / 868 / 915 МГц), журнал криптографического аудита, хаос-стресс-тестирование каналов связи и управление учетными записями.
-* **📡 Многоканальный отказоустойчивый транспорт (`TransportManager`):** Каскадный маршрутизатор: первичный канал (REST/WebSocket HTTPS/WSS) ➔ радиосеть LoRa Meshtastic (-70..-105 dBm) ➔ персистентная оффлайн-очередь store-and-forward (`OfflineQueue`) с автоматическим сбросом и дедупликацией.
-* **🧪 Хаос-симулятор полевых условий (`ChaosSimulator`):** Панель хаос-тестирования (FR-024) для моделирования экстремальных условий: глушение сотовой связи, потеря радиопакетов (до 75%), задержки и критический разряд батареи.
-* **🤖 Безопасный ИИ-поиск пропавших (SAR AI):** Построение вероятностных полигонов поиска с учетом рельефа и темпа движения через Google Genkit и Gemini 2.5 Flash со строгими Zod-схемами и аудиторским логом.
-* **🧪 Автоматизированное тестирование (431 тест со 100% успехом):**
-  - **290 тестов Vitest:** Монорепозиторные модульные и интеграционные тесты (фронтенд, бэкенд, криптография, WebSocket, физика рельефа, LoRa-кодеки).
-  - **141 тест E2E Runner:** 4-уровневый изолированный тестовый стенд (Tier 1: Feature Coverage, Tier 2: Boundary Cases, Tier 3: Cross-Feature Combinations, Tier 4: Real-World Scenarios).
+> **Важное предупреждение (Safety Disclaimer):** Проект является инженерно-исследовательской платформой и программным прототипом. В реальных чрезвычайных ситуациях, угрожающих жизни, используйте сертифицированное спутниковое или радиооборудование (COSPAS-SARSAT, Garmin inReach, радиостанции VHF/UHF) и звоните в службы экстренной помощи (112 / МЧС).
 
 ---
 
-## 📂 Структура проекта (Repository Architecture)
+## Ключевые возможности (v0.6.0)
 
-Репозиторий представляет собой современный npm-монорепозиторий (workspaces):
+### 1. Картография, геопространственный анализ и навигация
+- **Интерактивные топографические карты:** движок Leaflet с поддержкой переключения слоев (OpenStreetMap, OpenTopoMap, спутник) и Service Worker кэшированием тайлов (`public/sw.js`).
+- **Редактор маршрутов и профиль высот:** интерактивное рисование треков, оценка сложности по физике рельефа (набор/сброс высоты, уклон, дистанция), автоматическая классификация маршрутов и экспорт в стандартный **GPX**.
+- **Геозоны безопасности (`PostGIS ST_DWithin` / `ST_Contains`):** настраиваемый радиус безопасности группы (`safeRadiusMeters`), автоматический контроль отклонений от коридора трека и срабатывание тревог (`INSIDE` / `WARNING` / `BREACH`).
+- **Адаптивный интерфейс:** боковое меню без вертикальной прокрутки на целевых разрешениях, отсутствие наложений иконок и элементов управления, ленивая загрузка экранов через `ViewRegistry` с изоляцией сбоев (`ViewErrorBoundary`).
 
+### 2. Сквозное шифрование (E2EE), приватность и RBAC
+- **Криптография Zero-Knowledge:** сквозное шифрование телеметрии и сообщений группового чата алгоритмом **AES-256-GCM AEAD** (Web Crypto API) с цифровой подписью **Ed25519** и защитой от атак повтора (`ReplayProtection`: 10-минутное скользящее окно + монотонный `sequenceNumber`).
+- **Управление приватностью координат:** режимы `NORMAL`, `REDUCED` (огрубление через Base32 Geohash), `STEALTH` и безусловный аварийный байпас `EMERGENCY` при активации SOS.
+- **Серверная аутентификация и RBAC:** пароли хешируются **Argon2id**, сессии защищены **JWT** (Access 15 мин + Refresh 7 дней с ротацией и отзывом семейства токенов при повторном использовании в таблице `user_tokens`). Иерархия ролей: `hiker < guide < rescuer < admin` с опциональной двухфакторной верификацией (TOTP).
+- **Строгая клиентская и серверная валидация:** Zod-схемы на всех API-эндпоинтах и строгая клиентская валидация профиля (email и международные номера телефонов в модальном окне `src/views/profile-page.tsx`).
+
+### 3. Отказоустойчивый транспорт, Store-and-Forward и LoRa Mesh
+- **Каскадный маршрутизатор (`TransportManager`):** автоматический failover за < 500 мс: `InternetTransport (REST/WS)` -> `MeshTransport (WebSerial / WebBLE / MQTT / Mock)` -> `OfflineQueue (IndexedDB + localStorage fallback)`.
+- **Приоритетная очередь SOS:** сигналы бедствия с удержанием кнопки подтверждения обходят фильтры Deadband/Throttle и режим `STEALTH`, получают наивысший приоритет в очереди Store-and-Forward и рассылаются по WebSocket-комнате `emergency:broadcast`.
+- **Пакет `@treeline/lora-mesh`:** собственный бинарный протокол и обертки Protobuf для Meshtastic / MeshCore, конечный автомат кадрирования WebSerial (`0x94 0xC3`), дедупликация пакетов и управляемый flooding-роутер (`hop_limit`).
+- **Симулятор отказов (`ChaosSimulator`):** воспроизводимое тестирование обрывов связи, радиопомех, потерь пакетов и деградации батареи прямо из интерфейса.
+
+### 4. ИИ-аналитика поисково-спасательных операций (SAR)
+- **Определение зон поиска (`Google Genkit + Gemini 2.5 Flash`):** расчет вероятных секторов обнаружения пропавшего участника с учетом последней известной точки, направления движения, запланированного трека, рельефа и погодных факторов.
+
+### 5. Архитектурное качество (Deep Modules / Unslop)
+- Кодовая база приведена к принципам *A Philosophy of Software Design* (глубокие модули, узкие публичные интерфейсы, отсутствие циклических зависимостей и утечек внутренних полей).
+- Подключен автоматизированный архитектурный гейт `npm run deslop` на базе официального бинарника `deslop-please` (0 ошибок во всех пакетах монорепозитория и в `src/`).
+
+---
+
+## Высокоуровневая архитектура (C4 Container Diagram)
+
+```mermaid
+graph TD
+    subgraph Client["Клиент (Браузер / PWA)"]
+        UI["Next.js 15 App (FSD: views, features, entities, shared)"]
+        Core["Core Engine (TransportManager, CryptoService E2EE, LocationFilter, OfflineQueue)"]
+        LoraClient["@treeline/lora-mesh (WebSerial / WebBLE / Codec / MeshEngine)"]
+        IDB[("IndexedDB / Cache Storage (SW)")]
+        UI --> Core
+        Core --> LoraClient
+        Core --> IDB
+    end
+
+    subgraph Hardware["Радиооборудование (опционально)"]
+        Radio["LoRa Transceiver (ESP32 / nRF52 — Meshtastic / MeshCore)"]
+    end
+
+    subgraph Backend["Self-Hosted Backend (Docker Compose / Railway)"]
+        Express["Express REST API v1 + WebSocket Server (:4000)"]
+        NextAPI["Next.js Server Routes + Genkit AI Flows (:3000)"]
+        PG[("PostgreSQL 16 + PostGIS 3.4 (11 таблиц, GiST, Partitioning)")]
+        MQTT["Eclipse Mosquitto 2.0 MQTT Broker (:1883 / :9001)"]
+    end
+
+    subgraph External["Внешние сервисы"]
+        Gemini["Google Gemini 2.5 Flash API"]
+        OSM["OpenStreetMap / OpenTopoMap Tiles"]
+    end
+
+    LoraClient <-->|"USB Serial (0x94 0xC3) / BLE GATT"| Radio
+    Core <-->|"HTTPS REST / WSS JWT"| Express
+    UI <-->|"HTTP /api/*"| NextAPI
+    UI -->|"HTTPS Tiles"| OSM
+    NextAPI -->|"Genkit SDK"| Gemini
+    Express <-->|"Drizzle ORM + SQL/PostGIS"| PG
+    Express <-->|"MQTT Pub/Sub (msh/#)"| MQTT
+    Radio -.->|"LoRa RF / Wi-Fi Gateway"| MQTT
 ```
-.
-├── backend/                    # Standalone бэкенд-сервис (Node.js / Express / Drizzle)
+
+Подробные UML-диаграммы (Class, Component, Sequence, State Machine, Deployment, Use-Case) и полная ER-схема базы данных вынесены в [docs/architecture.md](./docs/architecture.md), [docs/03-architecture/system.md](./docs/03-architecture/system.md) и [docs/03-architecture/backend.md](./docs/03-architecture/backend.md).
+
+---
+
+## Структура монорепозитория
+
+```text
+treeline-tracker/
+├── src/                               # Frontend (Next.js 15.5.28, React 18, FSD)
+│   ├── ai/                            # Google Genkit flows (SAR search areas)
+│   ├── app/                           # App Router pages & /api/* route handlers
+│   ├── core/                          # Доменное ядро (не зависит от React)
+│   │   ├── domain/                    # Типы, RBAC-модель, OCC, константы
+│   │   ├── location/                  # Haversine, Geohash, Deadband/Throttle, навигация
+│   │   ├── repositories/              # REST-репозитории и провайдеры данных
+│   │   ├── security/                  # AES-256-GCM, Ed25519, ReplayProtection, AuditLogger
+│   │   ├── transport/                 # TransportManager, OfflineQueue, ChaosSimulator
+│   │   └── utils/                     # GPX-экспортер и утилиты
+│   ├── entities/                      # Бизнес-сущности (app, group, hiker, route)
+│   ├── features/                      # Прикладные фичи (auth, expedition, map, routing,
+│   │                                  #   device-health, elevation, emergency-services,
+│   │                                  #   group-management, hiker-search, route-drawing)
+│   ├── shared/                        # Переиспользуемые UI-примитивы, хуки, утилиты
+│   ├── views/                         # Страницы и ViewRegistry (src/views/navigation/)
+│   └── test/                          # Интеграционные и UI-тесты фронтенда
+├── backend/                           # Self-Hosted Backend (@treeline/backend)
+│   ├── schema.sql                     # Полный SQL DDL (PostgreSQL 16 + PostGIS 3.4)
 │   ├── src/
-│   │   ├── api/routes/         # REST API маршруты (auth, teams, tracks, waypoints, geofences, telemetry, emergency, mesh)
-│   │   ├── auth/               # JWT аутентификация, ротация токенов, Argon2 хеширование, RBAC
-│   │   ├── db/                 # Drizzle ORM схемы, подключение к PostGIS, seed-скрипты
-│   │   ├── middleware/         # Auth guards, валидация Zod, Rate Limiting, обработчики ошибок
-│   │   ├── repositories/       # Drizzle и In-Memory репозитории
-│   │   ├── utils/              # Геопространственные расчеты (Haversine, PostGIS хелперы)
-│   │   └── websocket/          # Потоковый WebSocket-сервер, менеджер комнат и сессий
-│   ├── tests/                  # Модульные и интеграционные тесты бэкенда (Vitest)
-│   ├── Dockerfile              # Мультистейдж Docker-образ бэкенда
-│   └── schema.sql              # DDL-инициализация PostgreSQL + PostGIS (таблицы, индексы, триггеры)
+│   │   ├── api/routes/                # Единая точка монтирования REST API v1
+│   │   ├── auth/                      # Argon2id, JWT rotation, RBAC-политики
+│   │   ├── db/                        # Drizzle ORM schema (11 таблиц), пул подключений
+│   │   ├── middleware/                # Auth, rate limiter, валидация, error handler
+│   │   ├── repositories/              # Drizzle + In-Memory репозитории
+│   │   └── websocket/                 # WS-сервер, комнаты, сессии, обработчики фреймов
+│   └── tests/                         # Unit и Integration тесты бэкенда
 ├── packages/
-│   └── lora-mesh/              # Библиотека взаимодействия с LoRa Meshtastic (@treeline/lora-mesh)
+│   └── lora-mesh/                     # Пакет @treeline/lora-mesh
 │       ├── src/
-│       │   ├── codec/          # Кодеки компактных радио-фреймов (GPS, Distress, Chat)
-│       │   ├── crypto/         # Хеширование радио-каналов и шифрование пакетов
-│       │   ├── protobuf/       # Декодер/энкодер Meshtastic Protobuf (MeshPacket, Position, etc.)
-│       │   ├── routing/        # База данных узлов (NodeDB) и дедупликатор пакетов
-│       │   └── transports/     # Аппаратные транспорты (WebSerial FSM, WebBluetooth BLE, MQTT Bridge)
-│       └── __tests__/          # Тесты протокола и кодеков
-├── tests/
-│   └── e2e/                    # Комплексный 4-уровневый E2E тестовый раннер
-│       ├── harness/            # Тестовый сервер, HTTP-клиент, WS-клиент, генератор пакетов
-│       ├── runner.ts           # Автономный раннер тестов с CLI и итоговой матрицей
-│       ├── tier1_feature_coverage.test.ts   # 60 тестов покрытия функциональности
-│       ├── tier2_boundary_corner.test.ts    # 60 граничных тестов
-│       ├── tier3_cross_feature.test.ts      # 15 кросс-функциональных тестов
-│       └── tier4_real_world.test.ts         # 6 масштабных операционных сценариев
-├── src/                        # Фронтенд Next.js 15 (App Router + FSD)
-│   ├── app/                    # Страницы и системные роуты
-│   ├── views/                  # Полностраничные модульные экраны (map-view, profile, emergency)
-│   ├── features/               # Бизнес-фичи (route-drawing, routing, elevation, hiker-search, expedition)
-│   ├── entities/               # Сущности (group, route, hiker, app)
-│   ├── core/                   # Архитектурное ядро (domain, location, transport, security)
-│   ├── infrastructure/         # Репозитории REST API (RestGroupRepository, RestRouteRepository, etc.)
-│   ├── ai/                     # Genkit & Gemini 2.5 Flash SAR-поиск
-│   └── shared/                 # Общие компоненты UI, offline cache, утилиты
-├── docs/                       # Полная архитектурная и проектная документация (C4, ADR, RBAC)
-├── docker-compose.yml          # Оркестрация стека (PostgreSQL/PostGIS, Mosquitto MQTT, Backend)
-├── mosquitto.conf              # Конфигурация MQTT-брокера
-├── .env.example                # Шаблон переменных окружения
-└── vitest.config.ts            # Конфигурация Vitest для монорепозитория
+│       │   ├── codec/                 # Бинарные кодеки пакетов
+│       │   ├── crypto/                # Криптография радиоканалов (AES-CTR / PSK)
+│       │   ├── protobuf/              # Структуры Meshtastic / MeshCore
+│       │   ├── routing/               # Flooding-маршрутизатор и кэш дедупликации
+│       │   └── transports/            # WebSerial FSM, WebBLE, MQTT, Mock
+│       └── __tests__/                 # Тесты кодеков, FSM и маршрутизации
+├── tests/e2e/                         # Standalone E2E runner (141 сценарий)
+├── docs/                              # Полная инженерная документация и UML-диаграммы
+├── infra/mosquitto/                   # Конфигурация MQTT-брокера Mosquitto
+├── docker-compose.yml                 # Оркестрация 4 сервисов (DB, MQTT, Backend, Frontend)
+└── package.json                       # Workspace-скрипты и зависимости
 ```
 
 ---
 
-## 🏛️ Архитектура системы (C4 Architecture)
+## Технологический стек
 
-```
-+---------------------------------------------------------------------------------------------------+
-|                                           CLIENT TIER                                             |
-|                                                                                                   |
-|  [ Tourist / Hiker App ]          [ Expedition Guide HUD ]          [ Rescuer SAR Command Center] |
-|   - GPS / Deadband Filter          - Tactical Map & Track OCC        - Multi-Group Overview       |
-|   - SOS Beacon & Encrypted Chat    - Geofence Safety Monitor         - AI SAR Heatmap Generation  |
-|   - WebSerial / BLE LoRa Radio     - Key Management & QR Share       - Emergency Dispatch Feed    |
-|   - IndexedDB Tile & Packet Cache  - Elevation & Metabolic Profile   - MQTT Gateway Monitor       |
-+-------------------------------------------------+-------------------------------------------------+
-                                                  |
-                     +----------------------------+---------------------------+
-                     | HTTPS / REST v1            | WSS (Binary / JSON)       | WebSerial / BLE / MQTT
-                     v                            v                           v
-+---------------------------------------------------------------------------------------------------+
-|                                         APPLICATION TIER                                          |
-|                                                                                                   |
-|  [ Standalone Express Backend ]               [ WebSocket Realtime Server ]  [ @treeline/lora-mesh]
-|   - /api/v1/auth (JWT, Argon2, Refresh)        - Squad Telemetry Rooms        - Protobuf Wire Codec
-|   - /api/v1/teams & /api/v1/tracks (OCC)       - Heartbeat & Auto-Reconnect   - WebSerial FSM
-|   - /api/v1/geofences (Spatial SQL)            - Rate-Limited Channels        - BLE GATT Transport
-|   - /api/v1/emergency (Priority SOS)           - High-Priority SOS Broadcast  - MQTT Bridge Relay
-|   - Zod Schema Validation & Rate Limiter       - Zero-Leak Channel Isolation  - NodeDB & Dedup
-+-------------------------------------------------+-------------------------------------------------+
-                                                  |
-                     +----------------------------+---------------------------+
-                     | SQL Queries / Transactions                             | MQTT Pub / Sub
-                     v                                                        v
-+----------------------------------------------------+   +------------------------------------------+
-|                  DATA STORAGE TIER                 |   |              MESSAGING TIER              |
-|                                                    |   |                                          |
-|  [ PostgreSQL 16 + PostGIS ]                       |   |  [ Eclipse Mosquitto 2.0 ]               |
-|   - PostGIS Spatial Queries (ST_DWithin, Contain)  |   |   - MQTT Port 1883 (TCP)                 |
-|   - Telemetry Time-Series & Geospatial Indices     |   |   - WebSockets Port 9001 (WSS Bridge)    |
-|   - Teams, Tracks, Waypoints, Emergency Logs       |   |   - LoRa Gateway Telemetry Ingress       |
-+----------------------------------------------------+   +------------------------------------------+
-```
-
----
-
-## 🔒 Безопасность и регламент работы с секретами
-
-В проекте действует строгий регламент безопасности:
-1. **Pre-commit хуки и сканирование утечек:** Настроен скрипт `scripts/secret-scan.mjs` и поддержка **TruffleHog**. Проверяются API-ключи, приватные сертификаты (`*.pem`, `*.key`), учетные записи сервисных аккаунтов. При обнаружении секрета коммит немедленно прерывается.
-2. **Активация хуков в локальном репозитории:**
-   ```bash
-   npm run hooks:install
-   ```
-3. **Исключение секретов в `.gitignore`:** Локальные файлы `.env`, `.env.local`, `.idx/`, приватные ключи исключены из версионного контроля.
-4. **Безопасность API (OWASP):** Rate Limiter по IP для защиты от DoS, строгие Zod-схемы на всех эндпоинтах, заголовки безопасности HSTS, CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff в `next.config.ts`.
-
----
-
-## 🛠️ Технологический стек
-
-| Слой | Технологии |
+| Слой | Технологии и версии |
 |---|---|
-| **Веб-интерфейс** | Next.js 15 (App Router), React 18, TypeScript 5, Tailwind CSS, Radix UI Primitives, Lucide Icons |
-| **Картография и геоданные** | Leaflet, React-Leaflet, Leaflet Markercluster, OpenTopoMap, BRouter API, Open-Meteo DEM |
-| **Бэкенд-сервис** | Node.js, Express 4.x, TypeScript 5, Drizzle ORM, Drizzle Kit, ws (WebSockets) |
-| **База данных** | PostgreSQL 16 с расширением **PostGIS 3.4** (контейнер `postgis/postgis:16-3.4-alpine`) |
-| **Очереди и радио-мост** | Eclipse Mosquitto 2.0 (MQTT / WebSocket), `@treeline/lora-mesh` (Protobuf, WebSerial, BLE) |
-| **Искусственный интеллект** | Google Genkit (`@genkit-ai/google-genai`), Gemini 2.5 Flash для вероятностного SAR-поиска |
-| **Криптография** | W3C Web Crypto API (Ed25519 подписи, AES-256-GCM AEAD, SHA-256), JWT + Refresh Tokens, Argon2 |
-| **Тестирование** | Vitest 4.x, React Testing Library, JSDOM, Standalone E2E Runner (141 тест, 4 уровня) |
-| **Оркестрация** | Docker, Docker Compose, Linux / Cloud VPS |
+| **Frontend** | Next.js 15.5.28, React 18.3.1, TypeScript 5 (strict), Tailwind CSS 3.4, Radix UI, Leaflet 1.9, Lucide Icons, Zod 3.24 |
+| **Backend API & Realtime** | Node.js 20+, Express 4.21, `ws` 8.18 (WebSocket), Drizzle ORM 0.38, `argon2` 0.41, `jsonwebtoken` 9.0, `helmet` 8.0 |
+| **База данных** | PostgreSQL 16 + PostGIS 3.4 (`SRID 4326`, GiST-индексы, `RANGE`-партиционирование `telemetry`) |
+| **Радио и IoT** | `@treeline/lora-mesh`, Eclipse Mosquitto 2.0 (MQTT 3.1.1 / WebSockets), WebSerial API, Web Bluetooth API |
+| **Искусственный интеллект** | Google Genkit 1.14, `@genkit-ai/googleai`, Gemini 2.5 Flash |
+| **Тестирование и контроль качества** | Vitest 4.1.9, React Testing Library 16.3, Standalone E2E Runner, ESLint 9, `deslop-please` |
+| **Контейнеризация и деплой** | Docker, Docker Compose, Railway (`docs/railway-deployment.md`) |
 
 ---
 
-## ⚡️ Быстрый старт (Getting Started)
+## Быстрый старт
 
-### 1. Клонирование репозитория
-```bash
-git clone https://github.com/asakue/Treeline-Tracker.git
-cd Treeline-Tracker
-```
+### Требования
+- Node.js >= 20.x и npm >= 10.x
+- Docker и Docker Compose (для запуска PostgreSQL + PostGIS и Mosquitto)
 
-### 2. Установка зависимостей монорепозитория
+### 1. Локальный запуск (Development)
+
 ```bash
+# 1. Установка зависимостей всех рабочих пространств
 npm install
-```
 
-### 3. Настройка переменных окружения
-Скопируйте шаблоны переменных:
-```bash
-cp .env.example .env.local
-cp backend/.env.example backend/.env
-```
+# 2. Создание файла окружения из шаблона
+cp .env.example .env
 
-### 4. Активация хуков безопасности
-```bash
-npm run hooks:install
-```
+# 3. Запуск инфраструктуры (PostgreSQL + PostGIS и Mosquitto)
+docker compose up -d postgres mosquitto
 
-### 5. Запуск инфраструктуры через Docker Compose
-Запустите базу данных PostgreSQL/PostGIS, MQTT-брокер Mosquitto и бэкенд:
-```bash
-docker compose up -d
-```
-Службы будут доступны:
-- **PostgreSQL / PostGIS:** `localhost:5432`
-- **MQTT Broker:** `localhost:1883` (TCP) / `localhost:9001` (WebSocket)
-- **Treeline Backend REST & WS:** `http://localhost:4000`
+# 4. Запуск backend-сервера (порт 4000) в отдельном терминале
+npm --workspace=@treeline/backend run dev
 
-### 6. Запуск веб-приложения Next.js
-В корневом каталоге запустите фронтенд:
-```bash
+# 5. Запуск frontend-приложения (порт 3000)
 npm run dev
 ```
-Интерфейс откроется по адресу [http://localhost:3000](http://localhost:3000).
+
+### 2. Полный запуск через Docker Compose
+
+```bash
+cp .env.example .env
+docker compose up --build -d
+```
+
+Сервисы будут доступны по адресам:
+- Frontend: `http://localhost:3000`
+- Backend REST API v1: `http://localhost:4000/api/v1` (Health: `http://localhost:4000/health`)
+- Backend WebSocket: `ws://localhost:4000/ws`
+- PostgreSQL + PostGIS: `localhost:5432`
+- Mosquitto MQTT / WS: `localhost:1883` / `ws://localhost:9001`
 
 ---
 
-## 🧪 Запуск автоматических тестов
+## Команды разработки и проверки качества
 
-В проекте реализована двухуровневая система всестороннего тестирования:
-
-### Модульные и интеграционные тесты (Vitest)
-Запуск 290 тестов по всем пакетам монорепозитория (фронтенд, бэкенд, кодеки, криптография):
-```bash
-npm test
-```
-
-### Полный сквозной стенд (E2E Test Runner)
-Запуск 141 теста сквозного тестирования через встроенный автономный раннер:
-```bash
-# Запуск всех 4 уровней (141 тест):
-npx tsx tests/e2e/runner.ts
-
-# Запуск конкретного уровня:
-npx tsx tests/e2e/runner.ts --tier=1   # 60 тестов: функциональное покрытие
-npx tsx tests/e2e/runner.ts --tier=2   # 60 тестов: граничные и стресс-тесты
-npx tsx tests/e2e/runner.ts --tier=3   # 15 тестов: кросс-функциональные сценарии
-npx tsx tests/e2e/runner.ts --tier=4   # 6 тестов: реальные полевые спасательные операции
-
-# Фильтрация тестов по шаблону:
-npx tsx tests/e2e/runner.ts --filter="SOS"
-```
-
----
-
-## 📜 Доступные команды и скрипты (Available Scripts)
-
-| Скрипт (npm) | Описание и назначение |
+| Команда | Назначение |
 |---|---|
-| `npm run dev` | Запуск локального сервера разработки Next.js на порту 3000. |
-| `npm run test` | Запуск полного набора автотестов Vitest (290 тестов, 35 сьютов). |
-| `npm run test:watch` | Интерактивный запуск тестов в режиме отслеживания изменений. |
-| `npm run typecheck` | Строгая проверка типов во всем проекте (`tsc --noEmit`). |
-| `npm run lint` | Проверка кода линтером ESLint 9 на соответствие стандартам. |
-| `npm run build` | Оптимизированная сборка фронтенда Next.js. |
-| `npm run security:scan` | Проверка staged-файлов скриптом `secret-scan.mjs`. |
-| `npm run hooks:install` | Привязка git-хуков из каталога `.githooks/`. |
-| `npm run genkit:dev` | Запуск панели Genkit Developer UI для отладки ИИ-моделей. |
+| `npm run dev` | Запуск Next.js dev-сервера (порт 3000) |
+| `npm run build` | Продакшен-сборка фронтенда |
+| `npm run typecheck` | Проверка типов TypeScript (`tsc --noEmit`) |
+| `npm run lint` | Линтинг ESLint |
+| `npm run test` | Запуск всех Vitest-сьютов монорепозитория (38 сьютов, 316 тестов) |
+| `npm run test:e2e` | Запуск E2E-прогона (141 сценарий) |
+| `npm run deslop` | Архитектурный аудит `deslop-please` (0 допустимых ошибок) |
+| `npm run genkit:dev` | Запуск локальной консоли Google Genkit |
+| `npm run security:scan` | Базовая проверка зависимостей и безопасности |
 
 ---
 
-## 📚 Документация проекта
+## Покрытие тестированием
 
-Подробные спецификации размещены в каталоге [`docs/`](./docs/):
+| Контур | Инструмент | Сьюты | Тесты | Статус |
+|---|---|---:|---:|---|
+| Frontend (`src/`) | Vitest + React Testing Library + JSDOM | 16 | 145 | `PASS` |
+| Backend (`backend/`) | Vitest + Supertest (Unit, REST API, WebSocket) | 18 | 124 | `PASS` |
+| LoRa Mesh (`packages/lora-mesh/`) | Vitest (Codecs, Protobuf, Routing, WebSerial FSM) | 4 | 47 | `PASS` |
+| End-to-End (`tests/e2e/`) | Standalone E2E Runner | 1 | 141 | `PASS` |
+| Архитектурный анализ | `deslop-please` (workspace + isolated `src/`) | 2 | 0 issues | `PASS` |
+| **Итого** | | **39** | **457 тестов** | **100% PASS** |
 
-* 📐 [Архитектурная спецификация (C4, PostGIS схемы, OCC)](./docs/architecture.md)
-* 🖥️ [Архитектура бэкенда и хранилищ данных (Express, PostGIS, WS)](./docs/03-architecture/backend.md)
-* 🚂 [Руководство по развертыванию на Railway](./docs/railway-deployment.md)
-* 📡 [Коммуникационный слой и гибридный транспорт](./docs/03-architecture/communication.md)
-* 🔄 [Потоки данных и жизненный цикл пакетов](./docs/03-architecture/data-flow.md)
-* 📋 [Функциональные требования (FR-001 – FR-032)](./docs/02-requirements/functional.md)
-* ✅ [Критерии приемки и Definition of Done (AC-01 – AC-08)](./docs/02-requirements/acceptance-criteria.md)
-* 🔐 [Модель угроз и безопасность](./docs/04-security/threat-model.md)
-* 👤 [Идентификация и ролевая модель RBAC](./docs/04-security/identity.md)
-* 📻 [Исследование и интеграция LoRa MeshCore](./docs/05-mesh/meshcore-research.md)
-* 🗺️ [Матрица прослеживаемости (Traceability Matrix)](./docs/09-project-management/traceability-matrix.md)
-* 👥 [Команда проекта и зоны ответственности](./docs/01-product/team.md)
-* 📋 [Журнал изменений (CHANGELOG)](./CHANGELOG.md)
-* 🔍 [Аудит кодовой базы и техдолга](./docs/00-audit/repository-audit.md)
+---
+
+## Навигация по документации
+
+Полный каталог инженерной документации находится в [docs/README.md](./docs/README.md):
+
+- [Сводная архитектура и схема БД (ER, C4, UML)](./docs/architecture.md)
+- [Системная архитектура: UML Class, Component, State Machine, Deployment](./docs/03-architecture/system.md)
+- [Бэкенд, PostgreSQL/PostGIS (11 таблиц), REST API v1 и WebSocket](./docs/03-architecture/backend.md)
+- [Фронтенд (Next.js 15, FSD, ViewRegistry, валидация, адаптивность)](./docs/03-architecture/frontend.md)
+- [Транспорт, отказоустойчивость и LoRa Mesh (`@treeline/lora-mesh`)](./docs/03-architecture/communication.md)
+- [Потоки данных и UML Sequence-диаграммы](./docs/03-architecture/data-flow.md)
+- [Криптография E2EE, идентичность и RBAC](./docs/04-security/encryption.md)
+- [Функциональные и нефункциональные требования](./docs/02-requirements/functional.md)
+- [Развертывание на Railway и в Docker](./docs/railway-deployment.md)
+- [Журнал изменений (CHANGELOG)](./CHANGELOG.md)
+
+---
+
+## Лицензия
+
+Проект распространяется под лицензией MIT.

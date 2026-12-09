@@ -14,11 +14,11 @@ import {
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 
 interface SessionSecurityCardProps {

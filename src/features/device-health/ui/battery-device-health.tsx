@@ -35,17 +35,17 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/shared/ui/card';
-import { Badge } from '@/shared/ui/badge';
-import { Switch } from '@/shared/ui/switch';
-import { Label } from '@/shared/ui/label';
+} from '@/shared/ui/primitives/card';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Switch } from '@/shared/ui/forms/switch';
+import { Label } from '@/shared/ui/primitives/label';
 import {
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
-} from '@/shared/ui/chart';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/shared/ui/feedback/chart';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { cn } from '@/shared/lib/utils';
 import { ChaosSimulator } from '@/core/transport/chaos-simulator';
 

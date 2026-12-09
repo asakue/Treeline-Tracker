@@ -9,8 +9,8 @@ import {
   ShieldCheck,
   Siren,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
 import {
   Dialog,
   DialogContent,
@@ -18,10 +18,10 @@ import {
   DialogHeader,
   DialogTitle,
   DialogFooter,
-} from '@/shared/ui/dialog';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { useToast } from '@/shared/hooks/use-toast';
+} from '@/shared/ui/overlays/dialog';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { cn } from '@/shared/lib/utils';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';

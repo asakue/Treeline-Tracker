@@ -1,98 +1,101 @@
-# Фронтенд-архитектура Treeline Tracker (Frontend Architecture)
+# Архитектура фронтенда (Frontend Architecture)
 
-**Статус документа:** `COMPLETED`  
-**Категория:** Архитектурная спецификация (`03-architecture`)
-
----
-
-## 1. Концепция и структура слоев
-
-Фронтенд спроектирован на базе Next.js 15 (App Router) и React 18 с ориентацией на модульность, компонентную изоляцию и Feature-Sliced Design (FSD).
-
-### Архитектурные уровни:
-- **`src/views/`** — композиционные экраны верхнего уровня (`MapView`, `RoutePlanner`, `LocationTracker`, `EmergencyServices`, `GroupChat`, `ProfilePage`, `WeatherForecast`).
-- **`src/features/view-registry/`** — централизованный реестр экранов (`view-registry.ts`) с поддержкой динамического ленивого бандлинга (`React.lazy`), метаданных навигации и независимых предохранителей ошибок (`ViewErrorBoundary`).
-- **`src/features/`** — интерактивные функциональные блоки со своим состоянием (`route-drawing`, `routing`, `elevation`, `hiker-search`, `group-management`, `emergency-services`).
-- **`src/entities/`** — доменные сущности с типами и репозиториями (`hiker`, `group`, `route`, `app`).
-- **`src/shared/`** — переиспользуемые UI-компоненты (shadcn/ui), утилиты, хуки и конфигурация темы.
-
-### Изоляция представлений (View Registry & ViewErrorBoundary)
-Вместо жестких статических импортов экранов в единый монолитный файл развернут реестр `viewRegistry`:
-* Все представления подгружаются асинхронно через `React.lazy()`.
-* Каждое представление изолировано внутри `ViewErrorBoundary`. Фатальная ошибка рендеринга на одном экране не обрушивает приложение — отображается эргономичный экран восстановления с возможностью безопасного перезапуска, а фоновые службы трекинга и SOS продолжают работу.
-* Главная навигация приложения рендерится декларативно на основе зарегистрированных представлений с учетом ролей RBAC.
+**Статус документа:** `CURRENT`  
+**Категория:** Архитектура (`03-architecture`)  
+**Версия:** `0.6.0` (Next.js 15.5.28, React 18.3.1, TypeScript 5, Feature-Sliced Design)
 
 ---
 
-## 2. Картографическая подсистема (Leaflet Engine & Terrain Physics)
+## 1. Обзор и слои Feature-Sliced Design (FSD)
 
-Карта является центральным элементом визуализации:
-- Использование динамического импорта (`dynamic(() => import(...), { ssr: false })`) для предотвращения ошибок SSR с объектом `window` и Leaflet.
-- **Оффлайн-кэширование тайлов (IndexedDB & Service Worker):**
-  - Модуль `src/core/map/offline-map-cache.ts` сохраняет просмотренные тайлы OpenStreetMap в локальное хранилище IndexedDB `treeline_map_tiles_cache`.
-  - Service Worker (`public/sw.js`) перехватывает сетевые запросы тайлов и мгновенно отдает их из кэша при потере связи.
-- **Рендеринг слоев:**
-  - **Слой трека (Polylines):** Плановый маршрут с контрольными точками и высотным профилем.
-  - **Слой участников (Markers):** Интерактивные маркеры с аватарами, направлением движения и статусом связи (LTE / Mesh / Offline).
-  - **Слой геозон безопасности (Geofences):** Динамическая окружность безопасного радиуса группы (`safeRadiusMeters`), отцентрированная на маркере лидера. При удалении участника свыше радиуса статус меняется на `BREACH`, окружность окрашивается в красный цвет и выводится плавающий баннер тревоги с записью в `AuditLogger`.
-  - **Слой поисковых секторов (Search Zones):** Полигоны вероятных областей нахождения потерявшегося туриста, рассчитанные ИИ Genkit/Gemini.
-- **Интерактивная аналитика рельефа (`RouteTerrainAnalyticsModal`):**
-  - Встроенное модальное окно глубокого физико-рельефного анализа трека.
-  - Высотный профиль с градиентной шкалой крутизны уклонов.
-  - Биомеханический расчет энергозатрат человека по полиному Минетти ($C_w$ в ккал с учетом массы туриста и рюкзака).
-  - Расчет ходового времени по функции темпа Тоблера с адаптивными штрафами за крутые подъемы ($> 25\%$).
-  - Автоматическая классификация сложности по альпийской шкале SAC (T1–T4).
-- **Zero-Select Architecture (Автономная классификация):**
-  - Полный отказ от ручного выбора региона и профиля в интерфейсе планировщика.
-  - При установке точек трека функции `detectRouteRegion` и `autoDetectRoutingProfile` автоматически определяют горную систему и оптимальный профиль проходимости.
+Клиентское приложение Treeline Tracker реализовано на **Next.js 15.5.28 (App Router)** и **React 18.3.1** со строгой типизацией TypeScript (`strict: true`) и стилизацией на **Tailwind CSS 3.4 + Radix UI**. Структура каталога `src/` соответствует адаптированной методологии **Feature-Sliced Design (FSD)** с однонаправленными зависимостями сверху вниз:
 
----
+```text
+src/app  ->  src/views  ->  src/features  ->  src/entities  ->  src/core  ->  src/shared
+```
 
-## 3. Режим экспедиции и Safety Mode UI
-
-Интерфейс адаптируется при старте экспедиции:
-- **Expedition Status Bar:** Верхняя фиксированная плашка с индикацией активного транспорта (`Интернет` / `Mesh` / `Буфер`), спутниковой точности GPS, статуса WebCrypto E2EE, заряда батареи и быстрым селектором ролей RBAC.
-- **Интеграция с `LocationFilter`:** Защита от GNSS-джиттера (Deadband 5м) и адаптивное троттлирование координат (5с базовое, 30с при заряде аккумулятора $\le 15\%$).
-- **Экстренная кнопка SOS:** Быстрый доступ с плавающей панели с защитой от случайного нажатия (Long-press 3 сек) и мгновенным обходом фильтров передачи.
-- **Мобильная эргономика:** 5-кнопочная нижняя панель навигации (`Карта`, `Трекер`, `Маршруты`, `SOS`, `Меню`) с увеличенными хитбоксами (≥ 44×44px).
-- **Темная тема по умолчанию:** Оптимизирована для сохранения энергии экрана в полевых условиях и комфортного чтения в сумерках.
+### Назначение слоев
+- **`src/app/`** — точки входа Next.js App Router (`layout.tsx`, `page.tsx`), глобальные стили и серверные обработчики `/api/*` (включая Genkit AI flows).
+- **`src/views/`** — экраны приложения (`map-page`, `routes-page`, `groups-page`, `profile-page.tsx`, `search-page`, `info/*`) и центральный реестр навигации **`src/views/navigation/view-registry.ts`** с ленивой загрузкой представлений (`React.lazy`).
+- **`src/features/`** — законченные пользовательские сценарии:
+  - `auth/` — вход, регистрация, сброс пароля, карточка безопасности сессии (`src/features/auth/ui/`);
+  - `expedition/` — панель статуса экспедиции (`expedition-status-bar.tsx`), индикаторы телеметрии, HUD действий по ролям, диалоги Chaos Simulator, Audit Log и переключения сессий (`src/features/expedition/ui/`);
+  - `map/` — интерактивная карта Leaflet, слои, маркеры участников, геозоны и оффлайн-интеграция;
+  - `routing/` — оценка сложности по физике рельефа (`terrain-physics.ts`), автоклассификация маршрутов (`auto-classification.ts`);
+  - `route-drawing/` — конструктор и редактор треков на карте;
+  - `elevation/` — расчет профиля высот;
+  - `group-management/` — создание/редактирование экспедиционных групп и E2EE-чат;
+  - `hiker-search/` — интерфейс ИИ-поиска пропавшего туриста (SAR);
+  - `emergency-services/` — кнопка удержания SOS, подтверждение и отображение статуса экстренного сигнала;
+  - `device-health/` — мониторинг батареи, качества связи и синхронизации очереди.
+- **`src/entities/`** — бизнес-сущности, хуки и контексты (`app`, `group`, `hiker`, `route`).
+- **`src/core/`** — независимое от React доменное ядро (`domain`, `location`, `repositories`, `security`, `transport`, `utils`).
+- **`src/shared/`** — переиспользуемые UI-примитивы (`primitives`, `forms`, `layout`, `overlays`, `feedback/view-error-boundary.tsx`), хуки и вспомогательные утилиты.
 
 ---
 
-## 4. Экран профиля и криптографической безопасности (ProfilePage)
+## 2. Диаграмма компонентов фронтенда (UML Component Diagram)
 
-Компонент `src/views/profile-page.tsx` является центральной точкой управления персональными данными туриста и параметрами безопасности:
-- **Двухвкладочная архитектура:**
-  - **Вкладка «Профиль» (`profile`):** Персональные реквизиты (имя, email, телефон, биография, аватар), сводная статистика походов и реактивный индикатор заполненности профиля (от 0% до 100%). При неполном профиле выводятся карточки-подсказки с недостающими полями.
-  - **Вкладка «Безопасность» (`security`):** Управление криптографической идентичностью туриста.
-- **Интеграция с IdentityManager:**
-  - Извлечение локальной ключевой пары Ed25519 через `identityManager.getLocalIdentity()`.
-  - Отображение публичного ключа и его компактного шестнадцатеричного отпечатка (fingerprint).
-  - Безопасная ротация ключей (`rotateLocalIdentity()`) с автоматическим обновлением отображаемых реквизитов.
-- **Селектор режимов приватности:**
-  - Переключение режимов передачи координат: `NORMAL` (высокая точность), `REDUCED` (огрубление до 200 м), `STEALTH` (запрет передачи в эфир).
-  - Персистентное сохранение выбранного режима в профиль через `routeRepository.saveUserProfile()`.
-- **Карточка криптографических стандартов:**
-  - Визуализация действующих протоколов нулевого разглашения: `Ed25519 WebCrypto`, `AES-256-GCM AEAD` и `Anti-Replay & Nonce`.
+```mermaid
+flowchart TB
+    subgraph AppEntry["src/app"]
+        RootPage["page.tsx (App Shell)"]
+        ApiHandlers["api/* (Next.js Route Handlers + Genkit)"]
+    end
+
+    subgraph ViewsLayer["src/views"]
+        ViewRegistry["navigation/view-registry.ts"]
+        ErrorBoundary["shared/ui/feedback/view-error-boundary.tsx"]
+        Views["Map / Routes / Groups / Search / Profile / Info"]
+    end
+
+    subgraph FeaturesLayer["src/features"]
+        FMap["map + route-drawing + elevation + routing"]
+        FExp["expedition + emergency-services + device-health"]
+        FAuth["auth + group-management + hiker-search"]
+    end
+
+    subgraph EntitiesCore["src/entities + src/core"]
+        AppCtx["entities/app/context (Global Expedition State)"]
+        CoreEngine["core/{security, transport, location, repositories, domain}"]
+        SW["public/sw.js (Tile & Static Cache)"]
+    end
+
+    RootPage --> ViewRegistry
+    ViewRegistry --> ErrorBoundary --> Views
+    Views --> FMap & FExp & FAuth
+    FMap & FExp & FAuth --> AppCtx --> CoreEngine
+    FAuth -->|"HTTP"| ApiHandlers
+    FMap -->|"Tile Cache"| SW
+```
 
 ---
 
-## 5. Тестирование фронтенд-компонентов (Vitest & RTL)
+## 3. Ключевые инженерные решения UI и UX
 
-Для фронтенда развернута тестовая инфраструктура на базе **Vitest 4.x**, **React Testing Library** и **JSDOM**:
-- Настройка тестовой среды: `vitest.config.ts`, подключение расширений DOM-ассершенов (`@testing-library/jest-dom/vitest`), изоляция localStorage для Node 20+.
-- Всего развернуто 14 сьютов автоматических тестов (**170 тестов, 100% pass**):
-  - `src/views/__tests__/profile-page.test.tsx` (16 тестов) — расчет прогресса профиля (0%–100%), ротация ключей Ed25519, приватность.
-  - `src/test/profile-page.test.tsx` (6 тестов) — базовые проверки профиля и модальных окон.
-  - `src/test/view-registry-and-error-boundary.test.tsx` (11 тестов) — модульный реестр представлений `VIEW_REGISTRY`, структура навигации (Desktop / Mobile / Safety), изоляция сбоев `ViewErrorBoundary` и восстановление экрана.
-  - `src/features/routing/__tests__/terrain-physics.test.ts` (21 тест) — физика рельефа, полином Минетти (ккал), темп Тоблера, шкала SAC T1–T4.
-  - `src/features/routing/__tests__/auto-classification.test.ts` (24 теста) — полигональное автоопределение горных регионов, профилей и сложности.
-  - `src/core/location/__tests__/route-navigation-and-debounce.test.ts` (18 тестов) — дебаунс геолокации и навигационные вычисления.
-  - `src/core/security/__tests__/security-phase2.test.ts` (1 сьют, 39 ассертов) — криптостойкость E2EE AEAD, подписи Ed25519, защита от replay-атак.
-  - `src/core/security/__tests__/backend-security-e2ee.test.ts` (9 тестов) — байпас огрубления при SOS, отказоустойчивость Base64, управление ключами групп AES-256 в IdentityManager, Rate Limiting и валидация.
-  - `src/test/resilience-and-rbac.test.ts` (18 тестов) — OCC блокировка версий, ролевой доступ RBAC, TOTP MFA, отказоустойчивость транспорта и сброс оффлайн-буфера.
-  - `src/test/location-and-offline.test.ts` (16 тестов) — deadband/throttle фильтры локации, Geohash spatial hashing, геозоны safeRadiusMeters, IndexedDB оффлайн-очередь и LocalStorage fallback.
-  - `src/test/api-security-and-weather.test.ts` (18 тестов) — безопасность API, лимиты скорости, кэширование метеоданных, защита от SSRF.
-  - `src/test/firebase-firestore-and-hosting.test.ts` (8 тестов) — репозитории Firestore с защитой `withFirestoreTimeout` (2000мс).
-  - `src/app/api/routes/classify/__tests__/route.test.ts` (3 теста) — валидация API автоклассификации.
-  - `src/core/utils/__tests__/gpx-exporter.test.ts` (1 тест) — экспорт валидных GPX XML треков.
+### 3.1. ViewRegistry и изоляция сбоев (`ViewErrorBoundary`)
+Все экраны регистрируются декларативно в `src/views/navigation/view-registry.ts`. Каждый экран подгружается асинхронно и обернут в `ViewErrorBoundary` (`src/shared/ui/feedback/view-error-boundary.tsx`), что гарантирует локализацию сбоя рендеринга внутри конкретной вкладки без потери карты, активной телеметрии и панели SOS.
+
+### 3.2. Адаптивная верстка, боковое меню и отсутствие коллизий иконок
+- Боковое навигационное меню спроектировано так, чтобы все пункты помещались в пределах высоты экрана без вертикальной прокрутки.
+- Элементы управления карты, индикаторы статуса экспедиции (`ExpeditionStatusBar`), бейджи и плавающие кнопки используют согласованную систему отступов и слоев (`z-index`), исключающую наложение иконок и перекрытие интерактивных зон на десктопных и мобильных разрешениях.
+
+### 3.3. Строгая клиентская валидация профиля (`src/views/profile-page.tsx`)
+В модальном окне редактирования профиля реализована строгая клиентская валидация контактных данных:
+- **Email:** проверка корректного синтаксиса адреса (локальная часть, домен, TLD, запрет пробелов и некорректных разделителей) с немедленной обратной связью и блокировкой сохранения при ошибке.
+- **Телефон:** строгая валидация международных и локальных форматов телефонных номеров (нормализация допустимых разделителей, проверка диапазона количества цифр по E.164, отклонение невалидных символов).
+
+### 3.4. Оффлайн-кэширование и PWA (`public/sw.js`)
+Service Worker (`public/sw.js`) перехватывает запросы статических ассетов и картографических тайлов OpenStreetMap / OpenTopoMap, обеспечивая отображение ранее просмотренных участков горной местности при полном отсутствии сетевого подключения.
+
+---
+
+## 4. Автоматизированное тестирование фронтенда
+
+Контур фронтенда покрыт **16 Vitest-сьютами (145 тестов, 100% pass)** с использованием React Testing Library и JSDOM:
+- Криптография, E2EE и Anti-Replay: `src/core/security/__tests__/backend-security-e2ee.test.ts`, `security-phase2.test.ts`;
+- Навигация, фильтрация координат и GPX: `src/core/location/__tests__/route-navigation-and-debounce.test.ts`, `src/core/utils/__tests__/gpx-exporter.test.ts`;
+- Физика рельефа и автоклассификация маршрутов: `src/features/routing/__tests__/terrain-physics.test.ts`, `auto-classification.test.ts`, `src/app/api/routes/classify/__tests__/route.test.ts`;
+- Отказоустойчивость, REST-репозитории, RBAC и офлайн-очередь: `src/test/fault-tolerance-scenarios.test.tsx`, `resilience-and-rbac.test.ts`, `location-and-offline.test.ts`, `rest-repositories.test.ts`, `src/features/device-health/__tests__/device-health-and-sync.test.tsx`;
+- UI-компоненты, ViewRegistry и валидация профиля: `src/test/view-registry-and-error-boundary.test.tsx`, `src/test/profile-page.test.tsx`, `src/views/__tests__/profile-page.test.tsx`;
+- Архитектурный контроль модульности: `src/test/deslop-architecture.test.ts`.

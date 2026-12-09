@@ -14,7 +14,7 @@ vi.mock('next-themes', () => ({
 
 // Mock toast notifications
 const mockToast = vi.fn();
-vi.mock('@/shared/hooks/use-toast', () => ({
+vi.mock('@/shared/ui/feedback/use-toast', () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 
@@ -167,6 +167,102 @@ describe('ProfilePage Component (src/views/profile-page)', () => {
           title: 'Сброс данных',
         })
       );
+    });
+
+    it('blocks saving when email is invalid and displays inline error', async () => {
+      const handleUpdate = vi.fn();
+      render(<ProfilePage profile={fullUserProfile} onUpdateProfile={handleUpdate} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /редактировать/i }));
+
+      const emailInput = screen.getByLabelText(/email/i);
+      for (const badEmail of ['not-an-email', 'user@localhost', 'a..b@example.com', 'user@domain.c']) {
+        fireEvent.change(emailInput, { target: { value: badEmail } });
+        fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+
+        expect(handleUpdate).not.toHaveBeenCalled();
+        expect(emailInput).toHaveAttribute('aria-invalid', 'true');
+        expect(screen.getByText('Редактирование профиля')).toBeInTheDocument();
+      }
+
+      // Fixing email clears error and allows save with trimmed value
+      fireEvent.change(emailInput, { target: { value: '  valid.user+sar@treeline.org  ' } });
+      expect(emailInput).toHaveAttribute('aria-invalid', 'false');
+
+      fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+
+      await waitFor(() => {
+        expect(handleUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            email: 'valid.user+sar@treeline.org',
+          })
+        );
+      });
+    });
+
+    it('blocks saving when phone or SOS contact is invalid and validates on blur', async () => {
+      const handleUpdate = vi.fn();
+      render(<ProfilePage profile={fullUserProfile} onUpdateProfile={handleUpdate} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /редактировать/i }));
+
+      const phoneInput = screen.getByLabelText(/телефон/i);
+      const emergencyInput = screen.getByLabelText(/sos контакт/i);
+
+      // Invalid phone formats: short +7, letters, unbalanced parens, repeated dummy digits
+      for (const badPhone of ['+7 (999) 123-45', '+7 999 abc-12-34', '+7 (999 123-45-67', '+7 (000) 000-00-00']) {
+        fireEvent.change(phoneInput, { target: { value: badPhone } });
+        fireEvent.blur(phoneInput);
+        expect(phoneInput).toHaveAttribute('aria-invalid', 'true');
+
+        fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+        expect(handleUpdate).not.toHaveBeenCalled();
+      }
+
+      // Invalid SOS contact (+0 country code / short 8-prefix number)
+      fireEvent.change(phoneInput, { target: { value: '8 (916) 555-12-34' } });
+      fireEvent.change(emergencyInput, { target: { value: '+0 123 456 7890' } });
+      fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+
+      expect(handleUpdate).not.toHaveBeenCalled();
+      expect(phoneInput).toHaveAttribute('aria-invalid', 'false');
+      expect(emergencyInput).toHaveAttribute('aria-invalid', 'true');
+
+      // Valid international E.164 SOS contact succeeds
+      fireEvent.change(emergencyInput, { target: { value: '+44 20 7946 0958' } });
+      fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+
+      await waitFor(() => {
+        expect(handleUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            phone: '8 (916) 555-12-34',
+            emergencyContact: '+44 20 7946 0958',
+          })
+        );
+      });
+    });
+
+    it('allows clearing optional email and phone fields', async () => {
+      const handleUpdate = vi.fn();
+      render(<ProfilePage profile={fullUserProfile} onUpdateProfile={handleUpdate} />);
+
+      fireEvent.click(screen.getByRole('button', { name: /редактировать/i }));
+
+      fireEvent.change(screen.getByLabelText(/email/i), { target: { value: '   ' } });
+      fireEvent.change(screen.getByLabelText(/телефон/i), { target: { value: '' } });
+      fireEvent.change(screen.getByLabelText(/sos контакт/i), { target: { value: '' } });
+
+      fireEvent.click(screen.getByRole('button', { name: /сохранить/i }));
+
+      await waitFor(() => {
+        expect(handleUpdate).toHaveBeenCalledWith(
+          expect.objectContaining({
+            email: '',
+            phone: '',
+            emergencyContact: '',
+          })
+        );
+      });
     });
   });
 

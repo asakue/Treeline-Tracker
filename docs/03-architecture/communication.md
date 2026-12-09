@@ -1,89 +1,114 @@
-# Коммуникационный слой и гибридный транспорт (Communication & Transport Architecture)
+# Транспортный стек, отказоустойчивость и LoRa Mesh
 
-**Статус документа:** `PRODUCTION_READY`  
-**Категория:** Архитектурная спецификация (`03-architecture`)  
-**Версия:** 0.6.0  
-**Авторы:** Даниил, Александр, Кирилл
-
----
-
-## 1. Концепция Transport Abstraction
-
-Коммуникационный слой Treeline Tracker изолирует приложение от конкретных физических каналов передачи данных. Логика отправки координат, текстовых сообщений и экстренных сигналов бедствия не зависит от того, передаются ли данные через сотовую сеть (HTTPS REST / WSS), радиоканал LoRa Meshtastic (WebSerial / WebBluetooth BLE / MQTT) или сохраняются в персистентную очередь store-and-forward (IndexedDB / LocalStorage).
-
-```typescript
-// src/core/transport/transport.interface.ts
-export interface ITransport {
-  id: 'internet' | 'meshcore' | 'mock';
-  name: string;
-  isAvailable(): Promise<boolean>;
-  sendLocation(packet: EncryptedPacket): Promise<DeliveryResult>;
-  sendEmergency(packet: EncryptedPacket): Promise<DeliveryResult>;
-  sendMessage(packet: EncryptedPacket): Promise<DeliveryResult>;
-  getStatus(): TransportStatus;
-}
-```
+**Статус документа:** `CURRENT`  
+**Категория:** Архитектура (`03-architecture`)  
+**Версия:** `0.6.0` (`src/core/transport/` + `@treeline/lora-mesh`)
 
 ---
 
-## 2. Модель автоматического каскадного переключения (Failover Controller)
+## 1. Каскадная модель доставки (Transport Failover)
+
+Для работы в горной местности, где сотовая связь нестабильна или полностью отсутствует, Treeline Tracker использует трехуровневый каскадный транспорт под управлением `TransportManager` (`src/core/transport/transport-manager.ts`).
+
+| Приоритет | Канал | Реализация | Типичная задержка | Условия активации |
+|---:|---|---|---|---|
+| 1 | **Internet (REST / WSS)** | `InternetTransport` -> Express API v1 / WebSocket | 50–300 мс | Наличие стабильного HTTP/WS соединения |
+| 2 | **LoRa Mesh** | `MeshTransport` -> `@treeline/lora-mesh` (WebSerial / WebBLE / MQTT / Mock) | 0.5–5 с | Разрыв интернета при наличии радиоузла или MQTT-шлюза |
+| 3 | **Store-and-Forward** | `OfflineQueue` (IndexedDB `treeline_tracker_db` + `localStorage` fallback) | Отложенная | Полное отсутствие всех каналов связи |
+
+### UML State Machine: Конечный автомат выбора транспорта
 
 ```mermaid
 stateDiagram-v2
-    [*] --> InternetActive: Сотовая связь доступна (LTE / Wi-Fi)
-    InternetActive --> MeshActive: Обрыв соединения (Timeout > 3s / Offline)
-    MeshActive --> InternetActive: Интернет восстановлен
-    MeshActive --> OfflineQueue: Нет mesh-узлов в радиоэфире
-    OfflineQueue --> MeshActive: Обнаружен радиоузел LoRa
-    OfflineQueue --> InternetActive: Восстановлен LTE / Wi-Fi
-    
-    state OfflineQueue {
-        [*] --> IndexedDBStore: Буферизация до 500 пакетов
-        IndexedDBStore --> DeduplicationCheck: Фильтрация повторов
-        DeduplicationCheck --> PrioritySort: SOS пакеты первыми
-    }
+    [*] --> ONLINE_INTERNET : Соединение доступно
+
+    ONLINE_INTERNET --> LORA_MESH_ACTIVE : Таймаут / обрыв REST или WS (< 500 мс)
+    ONLINE_INTERNET --> OFFLINE_BUFFERED : Обрыв интернета и нет LoRa-узла
+
+    LORA_MESH_ACTIVE --> ONLINE_INTERNET : Восстановление интернета + flush OfflineQueue
+    LORA_MESH_ACTIVE --> OFFLINE_BUFFERED : Потеря радиоканала / разрыв Serial/BLE
+
+    OFFLINE_BUFFERED --> LORA_MESH_ACTIVE : Подключение LoRa-узла (приоритетная отправка SOS)
+    OFFLINE_BUFFERED --> ONLINE_INTERNET : Восстановление интернета (пакетная выгрузка /telemetry/batch)
 ```
 
-### Логика работы контроллера отказоустойчивости:
-1. **Основной транспорт (Internet / REST & WebSocket):** Отправка через HTTPS `/api/v1/*` и защищенные WebSocket-комнаты. Доставка 10–50 мс.
-2. **Резервный транспорт (LoRa Mesh):** Активируется при отсутствии сотовой связи. Передача компактных Protobuf-кадров через WebSerial или BLE на внешнее радиоустройство Meshtastic (ESP32 / SX1262).
-3. **Оффлайн-буфер (IndexedDB Store-and-Forward):** Если радиоэфир и сотовая связь недоступны, зашифрованные пакеты буферизуются в `IndexedDBQueueStorage` (с автоматическим синхронным фоллбэком на `localStorage`). При появлении любого канала связи очередь автоматически сбрасывается (`flushQueue`), причем SOS-сигналы передаются вне очереди с приоритетом `HIGH`.
+---
+
+## 2. Очередь Store-and-Forward (`OfflineQueue`)
+
+Реализация в `src/core/transport/offline-queue.ts` обеспечивает сохранность пакетов при закрытии вкладки, перезагрузке устройства и длительном отсутствии сети:
+- **Хранилище:** IndexedDB (`treeline_tracker_db`) с автоматическим переключением на `localStorage` в приватных режимах браузера или при отказе IDB.
+- **Приоритезация:** пакеты извлекаются строго по приоритету:
+  1. `CRITICAL` — экстренные сигналы `EMERGENCY_SOS` (выгружаются первыми, не вытесняются при переполнении буфера);
+  2. `HIGH` — групповой E2EE-чат и подтверждения статуса;
+  3. `NORMAL` — регулярные точки телеметрии.
+- **Синхронизация:** при возвращении канала `TransportManager` выгружает накопленные пакеты батчами (`POST /api/v1/telemetry/batch` и `POST /api/v1/emergency/sos`) с фиксацией события в `AuditLogger`.
 
 ---
 
-## 3. Аппаратная подсистема LoRa Mesh (`@treeline/lora-mesh`)
+## 3. Пакет `@treeline/lora-mesh`
 
-В репозитории выделен независимый пакет `@treeline/lora-mesh`, реализующий взаимодействие с радиосетью:
+Изоморфный TypeScript-пакет в `packages/lora-mesh/` инкапсулирует работу с радиосетями **Meshtastic** и **MeshCore**:
+- **`src/mesh-engine.ts`** — единый фасад управления соединениями, кодированием и маршрутизацией пакетов;
+- **`src/codec/` & `src/protobuf/`** — сериализация/десериализация бинарных радиопакетов и Protobuf-структур (позиция, текст, телеметрия узла, маршрут);
+- **`src/crypto/`** — канальное шифрование радиоэфира (AES-CTR / PSK);
+- **`src/routing/`** — управляемый flooding-маршрутизатор (`hop_limit`, `hop_start`) с кэшем дедупликации по `(from_node_id, packet_id)`;
+- **`src/transports/`** — драйверы физических и сетевых интерфейсов:
+  - `WebSerialTransport` (USB Serial API для ESP32 / nRF52);
+  - `WebBleTransport` (Web Bluetooth GATT);
+  - `MqttTransport` (шлюз через Eclipse Mosquitto `msh/#`);
+  - `MockMeshTransport` (детерминированный симулятор радиосети для тестов и Chaos-сценариев).
 
-### 1. Protobuf кодеки Meshtastic Wire Protocol
-* Полная сериализация и десериализация бинарных структур Meshtastic Protobuf:
-  - `MeshPacket` (заголовки, адресация, hop_limit).
-  - `Data` (порт назначения, полезная нагрузка).
-  - `Position` (целочисленные координаты `lat_i`, `lon_i`, деление на $10^7$, высота, курс, скорость).
-  - `NodeInfo` / `User` (позывные, имена, отпечатки открытых ключей).
-  - `Telemetry` (заряд батареи, напряжение, давление).
-  - `Waypoint` (координаты и свойства навигационных точек).
+### UML State Machine: Кадрирование WebSerial (`0x94 0xC3`)
 
-### 2. Аппаратные транспорты:
-* **`WebSerialTransport`:**
-  - Работает через W3C Web Serial API (USB-подключение T-Beam / Heltec к ноутбуку/планшету).
-  - Конечный автомат (FSM) кадрирования: маркеры начала кадра `0x94 0xC3`, заголовок длины (до 512 байт), защита от шума и мусорных байт при перезагрузке ESP32.
-* **`WebBluetoothTransport`:**
-  - Работает через W3C Web Bluetooth API (беспроводное сопряжение со смартфоном).
-  - GATT-сервис Meshtastic (`0x6ba1b218-15a8-461f-9fa8-5dcae273eafd`): запись в характеристику `ToRadio`, прием нотификаций из `FromNum`, чтение `FromRadio`.
-* **`MqttBridge`:**
-  - Двунаправленный мост между LoRa-радиошлюзами и брокером Eclipse Mosquitto.
+Физический поток байтов по USB Serial разбирается конечным автоматом кадрирования протокола Meshtastic (`0x94 0xC3` + 2 байта длины big-endian + полезная нагрузка Protobuf):
 
-### 3. Маршрутизация и таблица узлов (NodeDB)
-* Хранение списка обнаруженных узлов с уровнем сигнала (RSSI), отношением сигнал/шум (SNR), временем последнего отклика (Last Heard) и географическими координатами.
-* Дедупликатор пакетов (`PacketDeduplicator`) на базе кольцевого буфера для предотвращения бесконечного лавинного зацикливания радиопакетов.
+```mermaid
+stateDiagram-v2
+    [*] --> WAIT_START1
+    WAIT_START1 --> WAIT_START2 : byte == 0x94
+    WAIT_START1 --> WAIT_START1 : byte != 0x94
+
+    WAIT_START2 --> READ_LEN_MSB : byte == 0xC3
+    WAIT_START2 --> WAIT_START2 : byte == 0x94
+    WAIT_START2 --> WAIT_START1 : other byte
+
+    READ_LEN_MSB --> READ_LEN_LSB : store msb
+    READ_LEN_LSB --> READ_PAYLOAD : length in 1..512
+    READ_LEN_LSB --> WAIT_START1 : length == 0 or length > 512 (frame error)
+
+    READ_PAYLOAD --> READ_PAYLOAD : bytesRead < length
+    READ_PAYLOAD --> WAIT_START1 : bytesRead == length (emit Protobuf frame)
+```
 
 ---
 
-## 4. Симуляция виртуальной Mesh-сети (`MockMeshTransport`)
+## 4. Симулятор полевых отказов (`ChaosSimulator`)
 
-Для автоматизированных тестов и работы без физического радиомодема используется `MockMeshTransport`:
-* Моделирование топологии многоузловой радиосети (Multi-hop routing).
-* Настраиваемая задержка передачи (Latency: 50–2000 мс).
-* Моделирование радиопомех и потери пакетов (Packet Loss: 0–75%).
-* Имитация разряда аккумулятора и ухода радиоузлов из зоны прямой видимости.
+Модуль `src/core/transport/chaos-simulator.ts` и диалог `src/features/expedition/ui/chaos-dialog.tsx` позволяют воспроизводить неблагоприятные условия в реальном времени и в автотестах:
+- принудительный разрыв интернет-соединения (`internetDown`);
+- деградация радиоэфира и потеря пакетов (`packetLossRate`, `latencyMs`);
+- дрейф и зашумление GPS-приемника;
+- критический разряд батареи (автоматическая адаптация интервала опроса GPS до 30 с при сохранении мгновенной отправки SOS).
+
+---
+
+## 5. Контракт передачи по LoRa -> MQTT -> WebSocket -> Карта
+
+```mermaid
+sequenceDiagram
+    participant Radio as LoRa Node (ESP32/nRF52)
+    participant Serial as @treeline/lora-mesh (WebSerial FSM)
+    participant MQTT as Eclipse Mosquitto (:1883)
+    participant Backend as Express + WebSocket (:4000)
+    participant DB as PostgreSQL / PostGIS
+    participant Map as Карта спасателя (Leaflet)
+
+    Radio->>Serial: Framing 0x94 0xC3 + Protobuf Position/SOS
+    Serial->>Serial: Parse Frame + Deduplicate + Decrypt PSK
+    Serial->>MQTT: PUBLISH msh/2/json/LongFast/!nodeId
+    MQTT->>Backend: Deliver MQTT payload
+    Backend->>DB: UPSERT mesh_nodes + INSERT telemetry / lora_messages
+    Backend-->>Map: WS Outbound { type: "MESH_PACKET_RECEIVED" / "TELEMETRY_BROADCAST" }
+    Map->>Map: Обновление маркера узла, трека и геозоны
+```

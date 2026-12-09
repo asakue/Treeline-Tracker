@@ -11,17 +11,8 @@ if (typeof window !== 'undefined') {
   }
 }
 import { useAppContext } from '@/entities/app';
-import {
-  createStartPopupContent,
-  createEndPopupContent,
-  createRemoveOverlayControl,
-  createHikerPopupContent,
-  createStartIcon,
-  createEndIcon,
-  createUserLocationIcon,
-  HikerIcon,
-} from '@/shared/lib/map-utils';
-import { MAP_LAYERS, createTileLayer } from '@/shared/lib/map-layers';
+import { mapLeafletKit } from '@/features/map/lib/map-utils';
+import { MAP_LAYERS, createTileLayer } from '@/features/map/lib/map-layers';
 import {
   Layers,
   Mountain,
@@ -34,8 +25,8 @@ import {
   X,
   Check,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
 import type { Group } from '@/entities/group';
 import {
   calculateCrossTrackDistance,
@@ -46,7 +37,7 @@ import {
   GeofenceDebouncer,
   type DebouncedGeofenceEvaluation,
 } from '@/core/location';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { cn } from '@/shared/lib/utils';
 
 interface RouteLayerBundle {
@@ -235,7 +226,7 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
           userLocationMarkerRef.current.setLatLng(coords);
         } else {
           userLocationMarkerRef.current = L.marker(coords, {
-            icon: createUserLocationIcon(),
+            icon: mapLeafletKit.createUserLocationIcon(),
           })
             .bindTooltip(`Ваша позиция (±${Math.round(pos.coords.accuracy)} м)`)
             .addTo(map);
@@ -451,16 +442,16 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
         existing.polyline.setStyle(routeOptions);
         existing.polyline.setLatLngs(cleanPath);
         existing.startMarker.setLatLng(cleanPath[0]);
-        existing.startMarker.setPopupContent(createStartPopupContent(route, setView));
+        existing.startMarker.setPopupContent(mapLeafletKit.createStartPopupContent(route, setView));
 
         if (cleanPath.length > 1) {
           const endPos = cleanPath[cleanPath.length - 1];
           if (existing.endMarker) {
             existing.endMarker.setLatLng(endPos);
-            existing.endMarker.setPopupContent(createEndPopupContent(route, mapRef));
+            existing.endMarker.setPopupContent(mapLeafletKit.createEndPopupContent(route, mapRef));
           } else {
-            const endMarker = L.marker(endPos, { icon: createEndIcon() }).bindPopup(
-              createEndPopupContent(route, mapRef)
+            const endMarker = L.marker(endPos, { icon: mapLeafletKit.createEndIcon() }).bindPopup(
+              mapLeafletKit.createEndPopupContent(route, mapRef)
             );
             existing.group.addLayer(endMarker);
             existing.endMarker = endMarker;
@@ -472,15 +463,15 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
         routeLayers.addLayer(polyline);
 
         const startMarker = L.marker(cleanPath[0], {
-          icon: createStartIcon(),
-        }).bindPopup(createStartPopupContent(route, setView));
+          icon: mapLeafletKit.createStartIcon(),
+        }).bindPopup(mapLeafletKit.createStartPopupContent(route, setView));
         routeLayers.addLayer(startMarker);
 
         let endMarker: L.Marker | undefined;
         if (cleanPath.length > 1) {
           endMarker = L.marker(cleanPath[cleanPath.length - 1], {
-            icon: createEndIcon(),
-          }).bindPopup(createEndPopupContent(route, mapRef));
+            icon: mapLeafletKit.createEndIcon(),
+          }).bindPopup(mapLeafletKit.createEndPopupContent(route, mapRef));
           routeLayers.addLayer(endMarker);
         }
 
@@ -547,7 +538,7 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
             navInfo = { crossTrack: xtd, direction: dir };
           }
 
-          const popupContent = createHikerPopupContent(
+          const popupContent = mapLeafletKit.createHikerPopupContent(
             hiker,
             activeGroup as Group,
             setView,
@@ -559,7 +550,7 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
             marker.setLatLng(position);
             marker.setPopupContent(popupContent);
           } else {
-            const marker = L.marker(position, { icon: HikerIcon }).bindPopup(
+            const marker = L.marker(position, { icon: mapLeafletKit.hikerIcon }).bindPopup(
               popupContent
             );
 
@@ -729,7 +720,7 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
           polygon.addTo(map);
           overlayLayersRef.current.set(overlay.id, polygon);
 
-          const removeControl = createRemoveOverlayControl(overlay.id, removeMapOverlay);
+          const removeControl = mapLeafletKit.createRemoveOverlayControl(overlay.id, removeMapOverlay);
           removeControl.addTo(map);
           overlayControlsRef.current.set(overlay.id, removeControl);
         }
@@ -741,49 +732,157 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
     <div className="relative h-full w-full isolate z-0">
       <div ref={mapContainerRef} className="h-full w-full z-0" />
 
-      {/* Floating Active Expedition HUD Card (Top-Left, clear of zoom controls) */}
-      {activeGroup && (
-        <button
-          type="button"
-          onClick={() => setView('tracker')}
-          className="absolute top-3 left-14 sm:top-4 sm:left-16 z-[1000] flex items-center gap-2 bg-card hover:bg-card/95 px-3 py-2 rounded-xl border border-border shadow-xl max-w-[calc(100vw-160px)] sm:max-w-md transition-all text-left group cursor-pointer"
-          title={`Открыть трекер группы «${activeGroup.name}»`}
-        >
-          <div className="size-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shrink-0">
-            <Users className="size-3.5" />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-foreground truncate">
-                {activeGroup.name}
-              </span>
-              <span className="hidden sm:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
-                <ShieldCheck className="size-3" />
-                E2EE
-              </span>
+      {/* Unified Non-Overlapping Top Map HUD & Controls (Clear of Leaflet Zoom Controls) */}
+      <div className="pointer-events-none absolute top-3 left-14 right-3 sm:top-4 sm:left-16 sm:right-4 z-[1000] flex items-start justify-between gap-2">
+        {activeGroup ? (
+          <button
+            type="button"
+            onClick={() => setView('tracker')}
+            className="pointer-events-auto flex items-center gap-2 bg-card hover:bg-card/95 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border border-border shadow-xl min-w-0 flex-1 max-w-[260px] sm:max-w-xs lg:max-w-md transition-all text-left group cursor-pointer"
+            title={`Открыть трекер группы «${activeGroup.name}»`}
+          >
+            <div className="size-7 rounded-lg bg-primary/15 border border-primary/25 flex items-center justify-center text-primary shrink-0">
+              <Users className="size-3.5 shrink-0" />
             </div>
-            <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono tabular-nums">
-              <span>{activeGroup.hikers?.length || 0} уч.</span>
-              <span>•</span>
-              <span>Радиус {activeGroup.safeRadiusMeters || 500}м</span>
-              {activeRoute && (
-                <>
-                  <span className="hidden sm:inline">•</span>
-                  <span className="hidden sm:inline truncate max-w-[140px]">
-                    {activeRoute.distance}
-                  </span>
-                </>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-bold text-foreground truncate">
+                  {activeGroup.name}
+                </span>
+                <span className="hidden md:inline-flex items-center gap-1 text-[10px] font-mono text-emerald-600 dark:text-emerald-400 shrink-0">
+                  <ShieldCheck className="size-3 shrink-0" />
+                  E2EE
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground font-mono tabular-nums truncate">
+                <span className="shrink-0">{activeGroup.hikers?.length || 0} уч.</span>
+                <span className="shrink-0">•</span>
+                <span className="truncate">Радиус {activeGroup.safeRadiusMeters || 500}м</span>
+                {activeRoute && (
+                  <>
+                    <span className="hidden lg:inline shrink-0">•</span>
+                    <span className="hidden lg:inline truncate max-w-[140px]">
+                      {activeRoute.distance}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </button>
+        ) : (
+          <div className="flex-1" />
+        )}
+
+        {/* Floating Map Controls (Top-Right) */}
+        <div className="pointer-events-auto shrink-0 flex flex-col items-end gap-2">
+          <div className="flex items-center gap-1.5">
+            <Button
+              variant="secondary"
+              size="icon"
+              onClick={handleLocateUser}
+              disabled={isLocating}
+              className="size-9 rounded-xl shadow-xl bg-card hover:bg-muted border border-border text-foreground shrink-0"
+              title="Определить моё местоположение (GNSS)"
+            >
+              {isLocating ? (
+                <Loader2 className="size-4 animate-spin text-primary shrink-0" />
+              ) : (
+                <Crosshair className="size-4 text-primary shrink-0" />
               )}
-            </div>
+              <span className="sr-only">Моё местоположение</span>
+            </Button>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={fitToActiveRouteOrHikers}
+              className="h-9 w-9 lg:w-auto px-0 lg:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border border-border gap-1.5 text-xs font-semibold text-foreground shrink-0"
+              title="Показать всю группу и активный маршрут"
+            >
+              <Navigation className="size-3.5 text-primary shrink-0" />
+              <span className="hidden lg:inline">К маршруту</span>
+            </Button>
+
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowLayerMenu((v) => !v)}
+              className={cn(
+                'h-9 w-9 lg:w-auto px-0 lg:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border gap-1.5 text-xs font-semibold text-foreground shrink-0',
+                showLayerMenu ? 'border-primary ring-2 ring-primary/30' : 'border-border'
+              )}
+              title="Переключить картографическую подложку"
+            >
+              <Layers className="size-3.5 text-primary shrink-0" />
+              <span className="hidden lg:inline">
+                {MAP_LAYERS[currentLayerId]?.shortName || 'Слои'}
+              </span>
+            </Button>
           </div>
-        </button>
-      )}
+
+          {showLayerMenu && (
+            <div className="w-[calc(100vw-24px)] max-w-xs sm:w-80 p-3 rounded-xl shadow-2xl bg-card border border-border space-y-2.5 animate-fade-in">
+              <div className="flex items-center justify-between pb-2 border-b border-border">
+                <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
+                  <Mountain className="size-4 text-primary shrink-0" />
+                  Картографические слои
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowLayerMenu(false)}
+                  className="p-1 rounded-md text-foreground/70 hover:text-foreground hover:bg-muted"
+                  aria-label="Закрыть меню слоёв"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+
+              <div className="space-y-1.5">
+                {Object.values(MAP_LAYERS).map((layer) => {
+                  const isActive = currentLayerId === layer.id;
+                  return (
+                    <button
+                      key={layer.id}
+                      type="button"
+                      onClick={() => handleLayerChange(layer.id)}
+                      className={cn(
+                        'w-full text-left p-2.5 rounded-lg transition-all text-xs flex flex-col gap-1 border cursor-pointer',
+                        isActive
+                          ? 'bg-primary/15 border-primary/50 text-foreground shadow-sm'
+                          : 'bg-muted/80 hover:bg-muted border-border/60 text-foreground'
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-foreground flex items-center gap-1.5">
+                          {isActive && <Check className="size-3.5 text-primary shrink-0" />}
+                          {layer.name}
+                        </span>
+                        {layer.isTopographic && (
+                          <Badge
+                            variant="outline"
+                            className="text-[10px] py-0 px-1.5 font-mono bg-primary/15 text-primary border-primary/35 shrink-0"
+                          >
+                            DEM
+                          </Badge>
+                        )}
+                      </div>
+                      <span className="text-[11px] text-foreground/85 leading-snug">
+                        {layer.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Geofence Breach Warning Banner */}
       {activeGeofenceBreaches.length > 0 && (
         <div
           role="alert"
-          className="absolute top-16 left-1/2 -translate-x-1/2 z-[1000] flex items-center gap-2 bg-destructive text-destructive-foreground px-4 py-2 rounded-xl border border-destructive shadow-xl max-w-[92vw] sm:max-w-lg"
+          className="absolute top-[74px] sm:top-20 left-1/2 -translate-x-1/2 z-[1000] flex items-center gap-2 bg-destructive text-destructive-foreground px-4 py-2 rounded-xl border border-destructive shadow-xl max-w-[92vw] sm:max-w-lg"
         >
           <AlertTriangle className="size-4 shrink-0 animate-pulse" />
           <span className="text-xs font-semibold truncate">
@@ -791,110 +890,6 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
           </span>
         </div>
       )}
-
-      {/* Floating Map Controls (Top-Right) */}
-      <div className="absolute top-3 right-3 sm:top-4 sm:right-4 z-[1000] flex flex-col items-end gap-2">
-        <div className="flex items-center gap-1.5">
-          <Button
-            variant="secondary"
-            size="icon"
-            onClick={handleLocateUser}
-            disabled={isLocating}
-            className="size-9 rounded-xl shadow-xl bg-card hover:bg-muted border border-border text-foreground"
-            title="Определить моё местоположение (GNSS)"
-          >
-            {isLocating ? (
-              <Loader2 className="size-4 animate-spin text-primary" />
-            ) : (
-              <Crosshair className="size-4 text-primary" />
-            )}
-            <span className="sr-only">Моё местоположение</span>
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={fitToActiveRouteOrHikers}
-            className="h-9 px-2.5 sm:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border border-border gap-1.5 text-xs font-semibold text-foreground"
-            title="Показать всю группу и активный маршрут"
-          >
-            <Navigation className="size-3.5 text-primary" />
-            <span className="hidden sm:inline">К маршруту</span>
-          </Button>
-
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowLayerMenu((v) => !v)}
-            className={cn(
-              'h-9 px-2.5 sm:px-3 rounded-xl shadow-xl bg-card hover:bg-muted border gap-1.5 text-xs font-semibold text-foreground',
-              showLayerMenu ? 'border-primary ring-2 ring-primary/30' : 'border-border'
-            )}
-            title="Переключить картографическую подложку"
-          >
-            <Layers className="size-3.5 text-primary" />
-            <span className="hidden sm:inline">
-              {MAP_LAYERS[currentLayerId]?.shortName || 'Слои'}
-            </span>
-          </Button>
-        </div>
-
-        {showLayerMenu && (
-          <div className="w-[calc(100vw-24px)] max-w-xs sm:w-80 p-3 rounded-xl shadow-2xl bg-card border border-border space-y-2.5 animate-fade-in">
-            <div className="flex items-center justify-between pb-2 border-b border-border">
-              <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
-                <Mountain className="size-4 text-primary" />
-                Картографические слои
-              </span>
-              <button
-                type="button"
-                onClick={() => setShowLayerMenu(false)}
-                className="p-1 rounded-md text-foreground/70 hover:text-foreground hover:bg-muted"
-                aria-label="Закрыть меню слоёв"
-              >
-                <X className="size-3.5" />
-              </button>
-            </div>
-
-            <div className="space-y-1.5">
-              {Object.values(MAP_LAYERS).map((layer) => {
-                const isActive = currentLayerId === layer.id;
-                return (
-                  <button
-                    key={layer.id}
-                    type="button"
-                    onClick={() => handleLayerChange(layer.id)}
-                    className={cn(
-                      'w-full text-left p-2.5 rounded-lg transition-all text-xs flex flex-col gap-1 border cursor-pointer',
-                      isActive
-                        ? 'bg-primary/15 border-primary/50 text-foreground shadow-sm'
-                        : 'bg-muted/80 hover:bg-muted border-border/60 text-foreground'
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold text-foreground flex items-center gap-1.5">
-                        {isActive && <Check className="size-3.5 text-primary shrink-0" />}
-                        {layer.name}
-                      </span>
-                      {layer.isTopographic && (
-                        <Badge
-                          variant="outline"
-                          className="text-[10px] py-0 px-1.5 font-mono bg-primary/15 text-primary border-primary/35 shrink-0"
-                        >
-                          DEM
-                        </Badge>
-                      )}
-                    </div>
-                    <span className="text-[11px] text-foreground/85 leading-snug">
-                      {layer.description}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </div>
     </div>
   );
 }

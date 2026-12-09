@@ -33,16 +33,16 @@ import {
   CardContent,
   CardHeader,
   CardTitle,
-} from '@/shared/ui/card';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
+} from '@/shared/ui/primitives/card';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
 import {
   ChartConfig,
   ChartContainer,
   ChartTooltip,
   ChartTooltipContent,
-} from '@/shared/ui/chart';
-import { ScrollArea, ScrollBar } from '@/shared/ui/scroll-area';
+} from '@/shared/ui/feedback/chart';
+import { ScrollArea, ScrollBar } from '@/shared/ui/primitives/scroll-area';
 import { cn } from '@/shared/lib/utils';
 import { useAppContext } from '@/entities/app';
 

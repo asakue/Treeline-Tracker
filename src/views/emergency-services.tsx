@@ -7,9 +7,9 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
-} from '@/shared/ui/card';
-import { Button } from '@/shared/ui/button';
-import { Badge } from '@/shared/ui/badge';
+} from '@/shared/ui/primitives/card';
+import { Button } from '@/shared/ui/primitives/button';
+import { Badge } from '@/shared/ui/primitives/badge';
 import {
   MapPin,
   MessageCircleWarning,
@@ -24,7 +24,7 @@ import {
   Radio,
 } from 'lucide-react';
 import { cn } from '@/shared/lib/utils';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import EmergencyChat from '@/features/emergency-services/ui/emergency-chat';
 import { TransportManager } from '@/core/transport/transport-manager';
 

@@ -171,6 +171,12 @@
   color: hsl(var(--primary)) !important;
 }
 
+@media (max-width: 767px) {
+  .leaflet-bottom {
+    bottom: 60px !important;
+  }
+}
+
 /* Custom Thin Scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

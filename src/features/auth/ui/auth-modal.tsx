@@ -7,8 +7,8 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-} from '@/shared/ui/dialog';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/tabs';
+} from '@/shared/ui/overlays/dialog';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
 import { Shield, KeyRound, UserPlus, LogIn, Users, CheckCircle2 } from 'lucide-react';
 import { SignInForm } from './sign-in-form';
 import { SignUpForm } from './sign-up-form';
@@ -16,7 +16,7 @@ import { PasswordResetForm } from './password-reset-form';
 import { SessionSecurityCard } from './session-security-card';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 
 interface AuthModalProps {
   open: boolean;
@@ -57,17 +57,17 @@ export function AuthModal({ open, onOpenChange, session, initialTab = 'signin' }
         </DialogHeader>
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
-          <TabsList className="grid grid-cols-4 w-full h-8 bg-muted/60 p-0.5 rounded-md border border-border/50">
-            <TabsTrigger value="signin" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer">
+          <TabsList className="grid grid-cols-2 sm:grid-cols-4 w-full h-auto sm:h-8 gap-0.5 bg-muted/60 p-0.5 rounded-md border border-border/50">
+            <TabsTrigger value="signin" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer truncate">
               Вход
             </TabsTrigger>
-            <TabsTrigger value="signup" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer">
+            <TabsTrigger value="signup" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer truncate">
               Регистрация
             </TabsTrigger>
-            <TabsTrigger value="roles" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer">
+            <TabsTrigger value="roles" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer truncate">
               Роли
             </TabsTrigger>
-            <TabsTrigger value="session" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer">
+            <TabsTrigger value="session" className="text-xs py-1 data-[state=active]:bg-background cursor-pointer truncate">
               Сессия
             </TabsTrigger>
           </TabsList>

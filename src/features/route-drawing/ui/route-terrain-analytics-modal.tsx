@@ -7,9 +7,9 @@ import {
   DialogHeader,
   DialogTitle,
   DialogDescription,
-} from '@/shared/ui/dialog';
-import { Badge } from '@/shared/ui/badge';
-import { Button } from '@/shared/ui/button';
+} from '@/shared/ui/overlays/dialog';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Button } from '@/shared/ui/primitives/button';
 import {
   Mountain,
   AlertTriangle,

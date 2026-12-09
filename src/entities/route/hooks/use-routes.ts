@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import type { Route } from '@/entities/route';
-import { routeRepository } from '@/core/repositories';
-import { safeStorageWriteJson } from '@/shared/lib/resilient-storage';
+import type { Route } from '@/core/domain/types';
+import { routeRepository } from '@/infrastructure/repositories';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 const ROUTES_STORAGE_KEY = 'hiker_routes_data';
 
@@ -55,7 +55,7 @@ export const useRoutes = () => {
       setRoutes(updatedRoutes.filter((r) => !r.isArchived));
       setArchivedRoutes(updatedRoutes.filter((r) => !!r.isArchived));
       if (typeof window !== 'undefined') {
-        safeStorageWriteJson(ROUTES_STORAGE_KEY, updatedRoutes);
+        resilientStorage.writeJson(ROUTES_STORAGE_KEY, updatedRoutes);
         window.dispatchEvent(new Event('hiker_routes_updated'));
       }
     } catch (error) {

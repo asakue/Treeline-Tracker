@@ -6,10 +6,7 @@
 import type { IEmergencyRepository } from './interfaces';
 import type { EmergencyEvent } from '../domain/types';
 import { EmergencyEventSchema } from '../domain/schemas';
-import {
-  safeStorageReadJson,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 const EMERGENCY_STORAGE_KEY = 'hiker_emergency_events';
 
@@ -75,7 +72,7 @@ export class LocalStorageEmergencyRepository implements IEmergencyRepository {
 
   async getAllEvents(): Promise<EmergencyEvent[]> {
     if (!this.isClient()) return [];
-    const raw = safeStorageReadJson<EmergencyEvent[]>(
+    const raw = resilientStorage.readJson<EmergencyEvent[]>(
       EMERGENCY_STORAGE_KEY,
       [],
       isEmergencyArray
@@ -88,7 +85,7 @@ export class LocalStorageEmergencyRepository implements IEmergencyRepository {
 
   private save(events: EmergencyEvent[]): void {
     if (!this.isClient()) return;
-    safeStorageWriteJson(EMERGENCY_STORAGE_KEY, events);
+    resilientStorage.writeJson(EMERGENCY_STORAGE_KEY, events);
     try {
       window.dispatchEvent(new Event('hiker_emergency_updated'));
     } catch {

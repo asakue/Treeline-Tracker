@@ -2,10 +2,10 @@
 
 import React, { useState } from 'react';
 import { Mail, Lock, KeyRound, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 
 interface PasswordResetFormProps {
   onSuccess: () => void;

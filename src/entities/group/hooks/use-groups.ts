@@ -1,15 +1,11 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import type { Group, Hiker } from '@/entities/group';
-import { groupRepository } from '@/core/repositories';
-import { groupChats as initialChats } from '../model/groups-data';
+import type { Group } from '@/core/domain/types';
+import { groupRepository } from '@/infrastructure/repositories';
 import { IdentityManager } from '@/core/security/identity-manager';
-import {
-  safeStorageGet,
-  safeStorageReadJson,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { groupChats as initialChats, type Hiker } from '../model/groups-data';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 const CHATS_STORAGE_KEY = 'groupChats';
 const GROUPS_STORAGE_KEY = 'hiker_groups_data';
@@ -28,9 +24,9 @@ export const useGroups = () => {
       setGroups(data);
 
       if (typeof window !== 'undefined') {
-        const savedChats = safeStorageGet(CHATS_STORAGE_KEY);
+        const savedChats = resilientStorage.get(CHATS_STORAGE_KEY);
         if (!savedChats) {
-          safeStorageWriteJson(CHATS_STORAGE_KEY, initialChats);
+          resilientStorage.writeJson(CHATS_STORAGE_KEY, initialChats);
         }
       }
     } catch (error) {
@@ -81,7 +77,7 @@ export const useGroups = () => {
     try {
       setGroups(updatedGroups);
       if (typeof window !== 'undefined') {
-        safeStorageWriteJson(GROUPS_STORAGE_KEY, updatedGroups);
+        resilientStorage.writeJson(GROUPS_STORAGE_KEY, updatedGroups);
         window.dispatchEvent(new Event('hiker_groups_updated'));
       }
     } catch (error) {
@@ -111,14 +107,14 @@ export const useGroups = () => {
 
     try {
       if (typeof window !== 'undefined') {
-        const currentChats = safeStorageReadJson<Record<string, { messages: unknown[] }>>(
+        const currentChats = resilientStorage.readJson<Record<string, { messages: unknown[] }>>(
           CHATS_STORAGE_KEY,
           {},
           isChatsRecord
         );
         if (!currentChats[newGroup.id]) {
           currentChats[newGroup.id] = { messages: [] };
-          safeStorageWriteJson(CHATS_STORAGE_KEY, currentChats);
+          resilientStorage.writeJson(CHATS_STORAGE_KEY, currentChats);
         }
       }
     } catch (error) {
@@ -151,14 +147,14 @@ export const useGroups = () => {
 
     try {
       if (typeof window !== 'undefined') {
-        const currentChats = safeStorageReadJson<Record<string, { messages: unknown[] }>>(
+        const currentChats = resilientStorage.readJson<Record<string, { messages: unknown[] }>>(
           CHATS_STORAGE_KEY,
           {},
           isChatsRecord
         );
         if (currentChats[groupId]) {
           delete currentChats[groupId];
-          safeStorageWriteJson(CHATS_STORAGE_KEY, currentChats);
+          resilientStorage.writeJson(CHATS_STORAGE_KEY, currentChats);
         }
       }
     } catch (error) {

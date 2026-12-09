@@ -4,11 +4,11 @@
  */
 
 import { ILoRaMeshTransport, DeliveryResult, MeshTransportStatus } from './transports/interfaces';
-import { MeshPacket, PortNum, PacketPriority, NODENUM_BROADCAST } from './protobuf/types';
+import { MeshPacket, PortNum, NODENUM_BROADCAST } from './protobuf/types';
 import { PacketDeduplicator } from './routing/packet-deduplicator';
 import { NodeDB } from './routing/node-db';
 import { decodePosition } from './protobuf/position';
-import { decodeUser, decodeNodeInfo } from './protobuf/user';
+import { decodeUser } from './protobuf/user';
 import { decodeTelemetry } from './protobuf/telemetry';
 import { decodeWaypoint } from './protobuf/waypoint';
 import { decodeChatMessage, buildChatPacket } from './codec/chat-codec';
@@ -26,12 +26,11 @@ export interface LoRaMeshEngineOptions {
 export class LoRaMeshEngine {
   public myNodeNum: number;
   public readonly nodeDb = new NodeDB();
-  public readonly deduplicator: PacketDeduplicator;
 
+  private readonly deduplicator: PacketDeduplicator;
   private transports = new Map<string, ILoRaMeshTransport>();
   private unsubscribeMap = new Map<string, () => void>();
 
-  // Event Listeners
   private packetListeners = new Set<MeshEngineEventHandler<MeshPacket>>();
   private chatListeners = new Set<MeshEngineEventHandler<{ from: number; to: number; text: string; packet: MeshPacket }>>();
   private positionListeners = new Set<MeshEngineEventHandler<{ from: number; position: DecodedGps; packet: MeshPacket }>>();
@@ -54,21 +53,16 @@ export class LoRaMeshEngine {
     this.transports.set(transport.name, transport);
 
     const unsubPacket = transport.onPacket((packet) => {
-      this.handleIncomingPacket(packet, transport.name);
+      this.handleIncomingPacket(packet);
     });
 
-    let unsubStatus: (() => void) | undefined;
-    if (transport.onStatusChange) {
-      unsubStatus = transport.onStatusChange((status) => {
-        for (const listener of this.statusListeners) {
-          listener({ transportName: transport.name, status });
-        }
-      });
-    }
+    const unsubStatus = transport.onStatusChange?.((status) => {
+      this.emit(this.statusListeners, { transportName: transport.name, status });
+    });
 
     this.unsubscribeMap.set(transport.name, () => {
       unsubPacket();
-      if (unsubStatus) unsubStatus();
+      unsubStatus?.();
     });
   }
 
@@ -101,34 +95,35 @@ export class LoRaMeshEngine {
     }
   }
 
-  public handleIncomingPacket(packet: MeshPacket, sourceTransport?: string): void {
-    // 1. Packet Deduplication
+  public handleIncomingPacket(packet: MeshPacket): void {
     if (this.deduplicator.isDuplicate(packet)) {
-      return; // Reject flood duplicates
+      return;
     }
 
-    // 2. Update Node Database
     this.nodeDb.updateFromPacket(packet);
+    this.emit(this.packetListeners, packet);
 
-    // 3. Emit raw packet
-    for (const listener of this.packetListeners) {
-      listener(packet);
-    }
-
-    // 4. Check for High-Priority Distress / SOS
     if (DistressCodec.isDistressPacket(packet)) {
       const alert = DistressCodec.parseSosPacket(packet);
       if (alert) {
-        for (const listener of this.distressListeners) {
-          listener({ from: packet.from, alert, packet });
-        }
+        this.emit(this.distressListeners, { from: packet.from, alert, packet });
       }
     }
 
-    // 5. Decode application payload if present
     if (packet.decoded) {
       this.routeApplicationPayload(packet);
     }
+  }
+
+  private emit<T>(listeners: Set<MeshEngineEventHandler<T>>, payload: T): void {
+    for (const listener of listeners) {
+      listener(payload);
+    }
+  }
+
+  private subscribe<T>(listeners: Set<MeshEngineEventHandler<T>>, handler: MeshEngineEventHandler<T>): () => void {
+    listeners.add(handler);
+    return () => listeners.delete(handler);
   }
 
   private routeApplicationPayload(packet: MeshPacket): void {
@@ -137,9 +132,7 @@ export class LoRaMeshEngine {
     switch (portnum) {
       case PortNum.TEXT_MESSAGE_APP: {
         const text = decodeChatMessage(payload);
-        for (const listener of this.chatListeners) {
-          listener({ from: packet.from, to: packet.to, text, packet });
-        }
+        this.emit(this.chatListeners, { from: packet.from, to: packet.to, text, packet });
         break;
       }
 
@@ -148,9 +141,7 @@ export class LoRaMeshEngine {
           const rawPos = decodePosition(payload);
           this.nodeDb.updatePosition(packet.from, rawPos);
           const decodedGps = decodeGps(rawPos);
-          for (const listener of this.positionListeners) {
-            listener({ from: packet.from, position: decodedGps, packet });
-          }
+          this.emit(this.positionListeners, { from: packet.from, position: decodedGps, packet });
         } catch {
           // ignore corrupted position payload
         }
@@ -161,9 +152,7 @@ export class LoRaMeshEngine {
         try {
           const user = decodeUser(payload);
           this.nodeDb.updateUser(packet.from, user);
-          for (const listener of this.nodeUpdateListeners) {
-            listener({ from: packet.from, packet });
-          }
+          this.emit(this.nodeUpdateListeners, { from: packet.from, packet });
         } catch {
           // ignore corrupted user payload
         }
@@ -174,9 +163,7 @@ export class LoRaMeshEngine {
         try {
           const telemetry = decodeTelemetry(payload);
           this.nodeDb.updateTelemetry(packet.from, telemetry);
-          for (const listener of this.nodeUpdateListeners) {
-            listener({ from: packet.from, packet });
-          }
+          this.emit(this.nodeUpdateListeners, { from: packet.from, packet });
         } catch {
           // ignore corrupted telemetry payload
         }
@@ -185,10 +172,9 @@ export class LoRaMeshEngine {
 
       case PortNum.WAYPOINT_APP: {
         try {
-          const wp = decodeWaypoint(payload);
-          // Waypoints can also update map points
+          decodeWaypoint(payload);
         } catch {
-          // ignore
+          // ignore corrupted waypoint payload
         }
         break;
       }
@@ -204,7 +190,6 @@ export class LoRaMeshEngine {
       return { success: false, packetId: packet.id, error: 'No connected transports available' };
     }
 
-    // High priority SOS or broadcast to all active transports
     let lastResult: DeliveryResult = { success: false, packetId: packet.id };
     for (const t of connectedTransports) {
       const res = await t.sendPacket(packet);
@@ -231,7 +216,7 @@ export class LoRaMeshEngine {
   ): Promise<{ textResult: DeliveryResult; positionResult: DeliveryResult }> {
     const beacon = DistressCodec.buildSosBeacon({
       ...options,
-      fromNode: this.myNodeNum
+      fromNode: this.myNodeNum,
     });
 
     const textResult = await this.sendPacket(beacon.textPacket);
@@ -240,42 +225,35 @@ export class LoRaMeshEngine {
     return { textResult, positionResult };
   }
 
-  // Event Subscription Helpers
   public onPacket(handler: MeshEngineEventHandler<MeshPacket>): () => void {
-    this.packetListeners.add(handler);
-    return () => this.packetListeners.delete(handler);
+    return this.subscribe(this.packetListeners, handler);
   }
 
   public onChat(
     handler: MeshEngineEventHandler<{ from: number; to: number; text: string; packet: MeshPacket }>
   ): () => void {
-    this.chatListeners.add(handler);
-    return () => this.chatListeners.delete(handler);
+    return this.subscribe(this.chatListeners, handler);
   }
 
   public onPosition(
     handler: MeshEngineEventHandler<{ from: number; position: DecodedGps; packet: MeshPacket }>
   ): () => void {
-    this.positionListeners.add(handler);
-    return () => this.positionListeners.delete(handler);
+    return this.subscribe(this.positionListeners, handler);
   }
 
   public onDistress(
     handler: MeshEngineEventHandler<{ from: number; alert: ParsedSosAlert; packet: MeshPacket }>
   ): () => void {
-    this.distressListeners.add(handler);
-    return () => this.distressListeners.delete(handler);
+    return this.subscribe(this.distressListeners, handler);
   }
 
   public onNodeUpdate(handler: MeshEngineEventHandler<{ from: number; packet: MeshPacket }>): () => void {
-    this.nodeUpdateListeners.add(handler);
-    return () => this.nodeUpdateListeners.delete(handler);
+    return this.subscribe(this.nodeUpdateListeners, handler);
   }
 
   public onStatus(
     handler: MeshEngineEventHandler<{ transportName: string; status: MeshTransportStatus }>
   ): () => void {
-    this.statusListeners.add(handler);
-    return () => this.statusListeners.delete(handler);
+    return this.subscribe(this.statusListeners, handler);
   }
 }

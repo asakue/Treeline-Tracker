@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import 'leaflet/dist/leaflet.css';
-import { Toaster } from '@/shared/ui/toaster';
+import { Toaster } from '@/shared/ui/feedback/toaster';
 import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
 import { cn } from '@/shared/lib/utils';
-import { ThemeProvider } from '@/shared/ui/theme-provider';
+import { ThemeProvider } from '@/shared/ui/feedback/theme-provider';
 
 const plusJakarta = Plus_Jakarta_Sans({
   subsets: ['latin', 'cyrillic-ext'],

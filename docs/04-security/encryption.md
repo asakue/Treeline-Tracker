@@ -1,106 +1,88 @@
-# Спецификация шифрования и структуры пакетов (Encryption Specification)
+# Спецификация шифрования и аутентификации пакетов (Encryption)
 
-**Статус документа:** `COMPLETED`  
-**Категория:** Безопасность и Приватность (`04-security`)
-
----
-
-## 1. Криптографические примитивы
-
-В соответствии с требованием запрета самописной криптографии используются стандартные криптографические алгоритмы:
-
-- **Цифровая подпись и аутентификация автора:** **Ed25519** (Edwards-curve Digital Signature Algorithm).
-- **Симметричное аутентифицированное шифрование (AEAD):** **AES-256-GCM** (или **ChaCha20-Poly1305**).
-- **Хеширование и генерация идентификаторов:** **SHA-256**.
-- **Криптографический генератор случайных чисел (CSPRNG):** Web Crypto API `crypto.getRandomValues()`.
+**Статус документа:** `CURRENT`  
+**Категория:** Информационная безопасность (`04-security`)  
+**Версия:** `0.6.0`
 
 ---
 
-## 2. Структура открытого пакета локации (LocationUpdate)
+## 1. Архитектура криптографической защиты
 
-Перед шифрованием формируется нормализованный объект полезной нагрузки:
+Treeline Tracker применяет двухуровневую криптографическую модель:
+1. **Прикладной уровень E2EE (`src/core/security/crypto-service.ts`):** сквозное аутентифицированное шифрование телеметрии и группового чата на клиенте через стандартный **Web Crypto API** (`ADR-006`) с алгоритмами **AES-256-GCM (AEAD)** и цифровой подписью **Ed25519**.
+2. **Канальный уровень радиосвязи (`packages/lora-mesh/src/crypto/`):** шифрование полезных нагрузок LoRa-пакетов Meshtastic / MeshCore алгоритмом **AES-CTR / PSK** для совместимости с физическими радиоузлами.
 
-```typescript
-export interface LocationUpdate {
-  version: 1;
-  messageId: string;      // UUIDv4 или SHA256(senderId + sequence + timestamp)
-  senderId: string;       // Публичный идентификатор отправителя
-  groupId: string;        // Идентификатор целевой группы
-  timestamp: number;      // Unix timestamp в миллисекундах
-  sequence: number;       // Монотонно возрастающий счетчик (0, 1, 2, ...)
-  latitude: number;       // Широта (WGS84)
-  longitude: number;      // Долгота (WGS84)
-  altitude?: number;      // Высота над уровнем моря (метры)
-  accuracy: number;       // Радиус погрешности (метры)
-  battery: number;        // Уровень заряда (0–100%)
-  status: 'MOVING' | 'STATIONARY' | 'SOS';
-}
+Серверная инфраструктура (Express API, WebSocket, Mosquitto MQTT) выступает в роли недоверенного ретранслятора для E2EE-конвертов и не владеет групповыми симметричными ключами и приватными ключами пользователей.
+
+---
+
+## 2. Примитивы и параметры
+
+| Назначение | Алгоритм | Параметры | Модуль |
+|---|---|---|---|
+| Шифрование телеметрии и чата (E2EE) | AES-256-GCM (AEAD) | Ключ 256 бит, случайный IV 96 бит, тег аутентификации 128 бит | `src/core/security/crypto-service.ts` |
+| Цифровая подпись и аутентификация отправителя | Ed25519 | 256-битная ключевая пара, SHA-256 fingerprint публичного ключа | `src/core/security/identity-manager.ts` |
+| Защита от атак повтора (Anti-Replay) | Sliding Window + Sequence | Окно 10 минут, уникальность `packetId`, монотонный `sequenceNumber` | `src/core/security/replay-protection.ts` |
+| Канальное шифрование LoRa | AES-CTR (PSK) | Совместимость с каналами Meshtastic / MeshCore | `packages/lora-mesh/src/crypto/` |
+| Хеширование паролей пользователей | Argon2id | Серверное хеширование при регистрации и входе | `backend/src/auth/password.ts` |
+| Хеширование Refresh-токенов | SHA-256 | Хранение только хеша в `user_tokens.token_hash` | `backend/src/auth/jwt.ts` |
+
+---
+
+## 3. Структура защищенного пакета (`SecurePacket`)
+
+```text
++-----------------------------------------------------------------------+
+| Header (AAD — аутентифицируется в AES-GCM, но не шифруется)           |
+|   packetId | senderId | teamId | sequenceNumber | timestamp | flags   |
++-----------------------------------------------------------------------+
+| IV / Nonce (12 байт, CSPRNG для каждого пакета)                       |
++-----------------------------------------------------------------------+
+| Ciphertext (AES-256-GCM: LocationUpdate / ChatMessage / SOS Payload)  |
++-----------------------------------------------------------------------+
+| AuthTag (16 байт, контроль целостности Ciphertext + AAD)              |
++-----------------------------------------------------------------------+
+| Signature (Ed25519 подпись отправителя по Header || IV || Ciphertext) |
++-----------------------------------------------------------------------+
 ```
 
 ---
 
-## 3. Схема зашифрованного пакета (EncryptedPacket)
+## 4. Конвейер обработки E2EE-пакета (UML Sequence Diagram)
 
-```typescript
-export interface EncryptedPacket {
-  version: 1;
-  senderId: string;             // Открытый ID для поиска публичного ключа подписи
-  recipientGroupId: string;     // ID группы для выбора ключа дешифрования
-  nonce: string;                // Уникальный 12-байтовый вектор инициализации (hex)
-  ciphertext: string;           // Зашифрованные данные LocationUpdate (hex/base64)
-  authenticationTag: string;    // 16-байтовый тег аутентификации AEAD
-  signature: string;            // Подпись Ed25519 от (nonce + ciphertext + authTag)
-}
+```mermaid
+sequenceDiagram
+    participant Sender as Отправитель (CryptoService)
+    participant Transport as Transport / WS / MQTT
+    participant Replay as ReplayProtection
+    participant Receiver as Получатель (CryptoService)
+
+    Sender->>Sender: Сформировать AAD + IV (96 бит CSPRNG)
+    Sender->>Sender: AES-256-GCM Encrypt(plaintext, groupKey, iv, aad)
+    Sender->>Sender: Ed25519 Sign(envelope, senderPrivateKey)
+    Sender->>Transport: Передача SecurePacket
+
+    Transport->>Replay: Доставка SecurePacket
+    Replay->>Replay: Проверка timestamp (<= 10 мин), packetId, sequenceNumber
+    alt Пакет устарел или повторен
+        Replay-->>Receiver: Отклонить (ReplayError)
+    else Пакет свежий
+        Replay->>Receiver: Передать на криптопроверку
+        Receiver->>Receiver: Ed25519 Verify(signature, senderPublicKey)
+        Receiver->>Receiver: AES-256-GCM Decrypt(ciphertext, authTag, groupKey, iv, aad)
+        alt Неверная подпись или тег целостности
+            Receiver-->>Receiver: Отклонить (AuthenticationError)
+        else Успешная расшифровка
+            Receiver-->>Receiver: Обновить карту / отобразить сообщение чата
+        end
+    end
 ```
 
 ---
 
-## 4. Алгоритм проверки на стороне получателя
+## 5. Инварианты безопасности
 
-```
-                     Входящий EncryptedPacket
-                                │
-                                ▼
-               1. Проверка окна времени (Freshness)
-                  |timestamp_now - packet_time| < 10m?
-                                │
-                       ДА ──────┴────── НЕТ ───> [ОТКЛОНИТЬ: Expired]
-                                │
-                                ▼
-               2. Проверка защиты от повторов
-                  sequence > last_seen_sequence?
-                                │
-                       ДА ──────┴────── НЕТ ───> [ОТКЛОНИТЬ: Replay Attack]
-                                │
-                                ▼
-               3. Верификация подписи Ed25519
-                  Verify(senderPublicKey, data, signature)
-                                │
-                       ДА ──────┴────── НЕТ ───> [ОТКЛОНИТЬ: Invalid Signature]
-                                │
-                                ▼
-               4. Дешифрование AES-256-GCM + authTag
-                  Decrypt(GroupKey, nonce, ciphertext, authTag)
-                                │
-                       ДА ──────┴────── НЕТ ───> [ОТКЛОНИТЬ: Tampered Packet]
-                                │
-                                ▼
-                  [УСПЕХ: Отобразить точку на карте]
-```
-
----
-
-## 5. Практическая реализация и безопасность API
-
-1. **Сквозное E2EE-шифрование в групповом чате (`src/views/group-chat.tsx`):**
-   - Все отправляемые сообщения шифруются на клиенте алгоритмом AES-256-GCM с использованием симметричного ключа группы (`IdentityManager.getOrCreateGroupKey`).
-   - Объект полезной нагрузки содержит зашифрованный `ciphertext`, случайный вектор `iv` и тег целостности `authTag`.
-   - В UI выводится криптографический статус шифрования (пиктограмма замка) и отпечаток ключа группы.
-
-2. **Отказоустойчивое декодирование ключей и пакетов (`src/core/security/crypto-service.ts`):**
-   - Метод `base64ToBuffer` очищает входные данные от пробельных символов и переносов строк `\r\n`, преобразует URL-safe символы (`-`, `_` ➔ `+`, `/`) и восстанавливает паддинг `=`.
-
-3. **Сетевая защита API и HTTP-заголовки (`api-security.ts` & `next.config.ts`):**
-   - Внедрен скользящий Rate Limiter по IP-адресам (защита от перебора и DoS).
-   - Все эндпоинты (`/api/locations`, `/api/emergency`, `/api/groups`, `/api/profile`, `/api/routes`, `/api/search-areas`) валидируются строгими схемами Zod.
-   - В `next.config.ts` активирован комплекс заголовков: Strict HSTS, CSP, X-Frame-Options: DENY, X-Content-Type-Options: nosniff, Referrer-Policy и Permissions-Policy.
+1. **Запрет повторного использования IV:** каждый пакет получает новый 96-битный вектор инициализации через `crypto.getRandomValues`.
+2. **Немедленное отклонение при подмене:** модификация любого байта заголовка (AAD), шифротекста, IV или тега приводит к выбросу ошибки аутентификации до передачи данных в UI.
+3. **Изоляция приватных ключей:** закрытый ключ Ed25519 генерируется локально на устройстве и никогда не передается на бэкенд; на сервер отправляются только `public_key` и `key_fingerprint` (таблица `users`).
+4. **Аварийный байпас (`EMERGENCY`):** при активации SOS отключается огрубление координат (Geohash / `STEALTH`), однако подпись Ed25519 и контроль целостности сохраняются в полном объеме.

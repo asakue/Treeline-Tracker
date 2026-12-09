@@ -1,31 +1,32 @@
-# Команда проекта Treeline Tracker (Core Team)
+# Команда проекта и зоны ответственности
 
-**Статус документа:** `COMPLETED`  
-**Категория:** Продукт (`01-product`)
+**Статус документа:** `CURRENT`  
+**Категория:** Продуктовая спецификация (`01-product`)  
+**Версия:** `0.6.0`
 
 ---
 
-## 👥 Состав команды и зоны ответственности
+## 1. Инженерная структура и роли
 
-| Имя | Роль в проекте | Основные обязанности и зоны ответственности |
+Разработка и сопровождение платформы Treeline Tracker организованы по сквозным функциональным зонам ответственности, соответствующим архитектуре монорепозитория (`src/`, `backend/`, `packages/lora-mesh/`):
+
+| Роль | Зона ответственности | Ключевые артефакты |
 |---|---|---|
-| **Даниил** | **Руководитель проекта, Главный архитектор и ведущий разработчик** | Проектирование системной архитектуры (FSD, C4), настройка безопасности (Firebase Auth, RBAC, Firestore Security Rules), отказоустойчивость, offline-first механизмы, интеграция ИИ-моделей (Google Genkit, Gemini 2.5 Flash), координация этапов разработки. |
-| **Александр** | **Разработчик ядра и картографии (Core & Map Developer)** | Разработка функциональных модулей, картографических компонентов (Leaflet, кластеризация маркеров `leaflet.markercluster`), расчет высотных профилей и интеграция погодных сервисов (Open-Meteo). |
-| **Кирилл** | **Клиентский разработчик и специалист по безопасности (Frontend & Security Developer)** | Разработка клиентских интерфейсов (Next.js, Radix UI), оптимизация производительности, троттлинг телеметрии, гео-хеширование (`geofire-common`), UI/UX и криптографические сервисы сквозного шифрования (Zero-Knowledge E2EE). |
+| **System Architect / Tech Lead** | Архитектурные решения (ADR), границы модулей (Unslop / `deslop-please`), проектирование схемы БД и транспортных контрактов | `docs/03-architecture/*`, `backend/schema.sql`, `src/test/deslop-architecture.test.ts` |
+| **Frontend Engineer (GIS & UI)** | Next.js 15 App Router, Feature-Sliced Design, картография Leaflet, Service Worker, адаптивная верстка, `ViewRegistry`, валидация форм | `src/views/*`, `src/features/*`, `src/shared/*`, `public/sw.js` |
+| **Backend & Geospatial Engineer** | Express REST API v1, Drizzle ORM, PostGIS (`SRID 4326`), WebSocket-сервер и комнаты, Docker Compose / Railway деплой | `backend/src/*`, `docker-compose.yml`, `docs/railway-deployment.md` |
+| **Security & Cryptography Engineer** | Сквозное шифрование E2EE (AES-256-GCM, Ed25519), Anti-Replay, Argon2id, ротация JWT (`user_tokens`), RBAC, TOTP MFA, модель угроз STRIDE | `src/core/security/*`, `backend/src/auth/*`, `docs/04-security/*` |
+| **Radio / IoT Protocol Engineer** | Пакет `@treeline/lora-mesh`, бинарные кодеки, Protobuf Meshtastic/MeshCore, WebSerial FSM (`0x94 0xC3`), WebBLE, MQTT-интеграция | `packages/lora-mesh/*`, `infra/mosquitto/*`, `docs/05-mesh/*` |
+| **AI & QA Automation Engineer** | Потоки Google Genkit / Gemini 2.5 Flash (SAR), unit/integration тесты Vitest (316 тестов), Standalone E2E runner (141 тест), `ChaosSimulator` | `src/ai/*`, `tests/e2e/*`, `src/core/transport/chaos-simulator.ts` |
 
 ---
 
-## 🎓 Академический контекст
-- **Учебная группа:** ВИС31
-- **Направление подготовки:** 09.03.02 «Информационные системы и технологии»
-- **Дисциплина:** «Проектный практикум»
+## 2. Инженерные стандарты взаимодействия
 
----
-
-## 🎯 Инженерные принципы команды
-
-1. **Безопасность прежде всего (Safety & Security First):** Никаких компромиссов в авторизации и защите координат туристов. Приложение проектируется для критических условий, где от надежности связи зависят жизни людей.
-2. **Нулевая терпимость к утечке секретов:** Никаких API-ключей в коде, использование Secret Manager, `.env.example` и pre-commit сканеров.
-3. **Единый источник правды (Single Source of Truth):** Исключение рассинхронизации локального и серверного состояния через подписки Firestore `onSnapshot`.
-4. **Offline-First:** Устойчивость к потере сотовой связи — сохранение телеметрии в локальный буфер (IndexedDB) с автоматической досылкой при появлении сети.
-5. **Контролируемый ИИ (Bounded AI):** Жесткие Zod-схемы, санитизация входящих промптов и аудит всех генерируемых рекомендаций поиска пропавших (SAR).
+1. **Прозрачность границ (ADR-driven):** любое изменение стека, протоколов связи или политики хранения фиксируется в `docs/03-architecture/adr/`.
+2. **Обязательные ворота качества (Quality Gates):** перед слиянием изменений должны проходить без ошибок:
+   - `npm run typecheck` (`tsc --noEmit`);
+   - `npm run lint` (ESLint);
+   - `npm run deslop` (`deslop-please` — 0 диагностик);
+   - `npm run test` (38 Vitest-сьютов / 316 тестов) и `npm run test:e2e` (141 сценарий).
+3. **Ответственность за безопасность:** ни один PR не допускается с отключением проверки подписей, обходом RBAC, ослаблением CSP или утечкой секретов в клиентский бандл.

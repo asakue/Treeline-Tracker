@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect } from 'react';
-import { Button } from '@/shared/ui/button';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/shared/ui/card';
+import { Button } from '@/shared/ui/primitives/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/shared/ui/primitives/card';
 import { AlertTriangle, RotateCcw, Eraser } from 'lucide-react';
-import { clearNonCriticalUiCaches } from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 export default function Error({
   error,
@@ -19,7 +19,7 @@ export default function Error({
 
   const handleSafeRecovery = () => {
     try {
-      clearNonCriticalUiCaches();
+      resilientStorage.clearNonCriticalUiCaches();
     } catch {
       // ignore
     }

@@ -6,11 +6,7 @@
 import type { ILocationRepository } from './interfaces';
 import type { LocationUpdate } from '../domain/types';
 import { LocationUpdateSchema } from '../domain/schemas';
-import {
-  safeStorageReadJson,
-  safeStorageWriteJson,
-  safeStorageRemove,
-} from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 
 const LOCATION_HISTORY_KEY = 'hiker_location_history';
 const MAX_HISTORY_POINTS_PER_HIKER = 1000;
@@ -43,7 +39,7 @@ export class LocalStorageLocationRepository implements ILocationRepository {
       const updatedHikerHistory = [...hikerHistory, validated].slice(-MAX_HISTORY_POINTS_PER_HIKER);
       allHistory[validated.hikerId] = updatedHikerHistory;
 
-      const writeRes = safeStorageWriteJson(LOCATION_HISTORY_KEY, allHistory);
+      const writeRes = resilientStorage.writeJson(LOCATION_HISTORY_KEY, allHistory);
       if (!writeRes.ok) {
         // Under severe quota pressure, trim history to latest 150 points per hiker and retry
         const compacted: Record<string, LocationUpdate[]> = {};
@@ -52,7 +48,7 @@ export class LocalStorageLocationRepository implements ILocationRepository {
             compacted[id] = pts.slice(-150);
           }
         }
-        safeStorageWriteJson(LOCATION_HISTORY_KEY, compacted);
+        resilientStorage.writeJson(LOCATION_HISTORY_KEY, compacted);
       }
     } catch (err) {
       console.error('Failed to save location point:', err);
@@ -81,18 +77,18 @@ export class LocalStorageLocationRepository implements ILocationRepository {
     if (!this.isClient()) return;
 
     if (!hikerId) {
-      safeStorageRemove(LOCATION_HISTORY_KEY);
+      resilientStorage.remove(LOCATION_HISTORY_KEY);
       return;
     }
 
     const allHistory = this.getAllHistoryMap();
     delete allHistory[hikerId];
-    safeStorageWriteJson(LOCATION_HISTORY_KEY, allHistory);
+    resilientStorage.writeJson(LOCATION_HISTORY_KEY, allHistory);
   }
 
   private getAllHistoryMap(): Record<string, LocationUpdate[]> {
     if (!this.isClient()) return {};
-    return safeStorageReadJson<Record<string, LocationUpdate[]>>(
+    return resilientStorage.readJson<Record<string, LocationUpdate[]>>(
       LOCATION_HISTORY_KEY,
       {},
       isHistoryMap

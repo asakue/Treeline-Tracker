@@ -5,14 +5,7 @@
 import { Router } from 'express';
 import { IRepositories } from '../repositories/interfaces.js';
 import { TokenService } from '../auth/jwt.js';
-import { createAuthRouter } from './routes/auth.routes.js';
-import { createTeamsRouter } from './routes/teams.routes.js';
-import { createTracksRouter } from './routes/tracks.routes.js';
-import { createWaypointsRouter } from './routes/waypoints.routes.js';
-import { createGeofencesRouter } from './routes/geofences.routes.js';
-import { createTelemetryRouter } from './routes/telemetry.routes.js';
-import { createMeshRouter } from './routes/mesh.routes.js';
-import { createEmergencyRouter } from './routes/emergency.routes.js';
+import { mountApiRoutes } from './routes/index.js';
 
 export function createApiRouter(repos: IRepositories, tokenService: TokenService): Router {
   const router = Router();
@@ -26,15 +19,8 @@ export function createApiRouter(repos: IRepositories, tokenService: TokenService
     });
   });
 
-  // Mount API route families
-  router.use('/auth', createAuthRouter(repos, tokenService));
-  router.use('/teams', createTeamsRouter(repos, tokenService));
-  router.use('/tracks', createTracksRouter(repos, tokenService));
-  router.use('/waypoints', createWaypointsRouter(repos, tokenService));
-  router.use('/geofences', createGeofencesRouter(repos, tokenService));
-  router.use('/telemetry', createTelemetryRouter(repos, tokenService));
-  router.use('/mesh', createMeshRouter(repos, tokenService));
-  router.use('/emergency', createEmergencyRouter(repos, tokenService));
+  // Mount API route families behind a single narrow interface
+  mountApiRoutes(router, repos, tokenService);
 
   return router;
 }

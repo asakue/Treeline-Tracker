@@ -5,12 +5,10 @@
 
 import { Router } from 'express';
 import { z } from 'zod';
-import { IRepositories } from '../../repositories/interfaces.js';
-import { TokenService } from '../../auth/jwt.js';
-import { createAuthGuard, AuthenticatedRequest } from '../../middleware/auth.guard.js';
 import { validateBody } from '../../middleware/validation.js';
 import { NotFoundError, BadRequestError, ForbiddenError } from '../../middleware/error-handler.js';
 import { evaluateCrossTrack, calculateBearing, haversineDistance } from '../../utils/geo.js';
+import { RouteContext, asyncHandler, sendOk } from './context.js';
 
 const coordinatePointSchema = z.tuple([
   z.number().min(-90).max(90),
@@ -48,248 +46,205 @@ const evaluateTrackSchema = z.object({
   corridorWidthMeters: z.number().positive().optional(),
 });
 
-export function createTracksRouter(repos: IRepositories, tokenService: TokenService): Router {
+function computeTrackMetrics(path: [number, number, number?][]) {
+  let totalMeters = 0;
+  let elevationGainM = 0;
+  let elevationLossM = 0;
+
+  for (let i = 0; i < path.length - 1; i++) {
+    totalMeters += haversineDistance(
+      { latitude: path[i][0], longitude: path[i][1] },
+      { latitude: path[i + 1][0], longitude: path[i + 1][1] }
+    );
+
+    const altA = path[i][2];
+    const altB = path[i + 1][2];
+    if (typeof altA === 'number' && typeof altB === 'number') {
+      const deltaAlt = altB - altA;
+      if (deltaAlt > 0) elevationGainM += deltaAlt;
+      else elevationLossM += Math.abs(deltaAlt);
+    }
+  }
+
+  const distanceKm = Math.round((totalMeters / 1000) * 10) / 10;
+  const estimatedDurationMin = Math.round((distanceKm / 4.0) * 60);
+
+  return {
+    distanceKm,
+    estimatedDurationMin,
+    elevationGainM: Math.round(elevationGainM),
+    elevationLossM: Math.round(elevationLossM),
+  };
+}
+
+function evaluateHeadingDirection(
+  heading: number,
+  segmentIndex: number,
+  path: [number, number, number?][]
+) {
+  const p1 = { latitude: path[segmentIndex][0], longitude: path[segmentIndex][1] };
+  const p2 = { latitude: path[segmentIndex + 1][0], longitude: path[segmentIndex + 1][1] };
+  const routeBearing = calculateBearing(p1, p2);
+
+  let delta = Math.abs(heading - routeBearing);
+  if (delta > 180) delta = 360 - delta;
+
+  const isMovingBackwards = delta > 120;
+  let directionStatus: 'ALIGNED' | 'DIVERGENT' | 'REVERSE' = 'ALIGNED';
+  let alert: string | null = null;
+
+  if (isMovingBackwards) {
+    directionStatus = 'REVERSE';
+    alert = 'Движение в обратном направлении!';
+  } else if (delta > 60) {
+    directionStatus = 'DIVERGENT';
+    alert = 'Отклонение от азимута маршрута';
+  }
+
+  return {
+    direction: {
+      routeBearingDeg: Math.round(routeBearing * 10) / 10,
+      hikerBearingDeg: heading,
+      bearingDeltaDeg: Math.round(delta * 10) / 10,
+      directionStatus,
+      isMovingBackwards,
+    },
+    alert,
+  };
+}
+
+export function registerTracksRoutes({ repos, authGuard }: RouteContext): Router {
   const router = Router();
-  const authGuard = createAuthGuard(tokenService);
 
-  // 1. List Tracks
-  router.get('/', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const { teamId, userId, includeArchived } = req.query;
-      const tracks = await repos.tracks.list({
-        teamId: teamId as string,
-        userId: userId as string,
-        includeArchived: includeArchived === 'true',
-      });
-      return res.status(200).json({
-        success: true,
-        data: tracks,
-      });
-    } catch (err) {
-      next(err);
+  async function requireExistingTrack(id: string) {
+    const track = await repos.tracks.findById(id);
+    if (!track) {
+      throw new NotFoundError('Track not found', 'TRACK_NOT_FOUND');
     }
-  });
+    return track;
+  }
 
-  // 2. Create Track
-  router.post('/', authGuard.requireAuth, validateBody(createTrackSchema), async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const user = req.user!;
-      const body = req.body;
-      const path = body.path as [number, number, number?][];
+  router.get('/', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const { teamId, userId, includeArchived } = req.query;
+    const tracks = await repos.tracks.list({
+      teamId: teamId as string,
+      userId: userId as string,
+      includeArchived: includeArchived === 'true',
+    });
+    return sendOk(res, tracks);
+  }));
 
-      // Calculate distanceKm and elevation
-      let totalMeters = 0;
-      let elevationGainM = 0;
-      let elevationLossM = 0;
+  router.post('/', authGuard.requireAuth, validateBody(createTrackSchema), asyncHandler(async (req, res) => {
+    const user = req.user!;
+    const body = req.body;
+    const path = body.path as [number, number, number?][];
+    const metrics = computeTrackMetrics(path);
 
-      for (let i = 0; i < path.length - 1; i++) {
-        const d = haversineDistance(
-          { latitude: path[i][0], longitude: path[i][1] },
-          { latitude: path[i + 1][0], longitude: path[i + 1][1] }
-        );
-        totalMeters += d;
+    const track = await repos.tracks.create({
+      ...body,
+      userId: user.sub,
+      teamId: body.teamId || null,
+      distanceKm: metrics.distanceKm,
+      distance: `${metrics.distanceKm} км`,
+      time: `${Math.round(metrics.estimatedDurationMin / 60)} ч`,
+      type: 'Пеший',
+      altitude: path[0][2] ? `${Math.round(path[0][2])} м` : '0 м',
+      coordinates: `${path[0][0].toFixed(4)}° с.ш., ${path[0][1].toFixed(4)}° в.д.`,
+      estimatedDurationMin: metrics.estimatedDurationMin,
+      elevationGainM: metrics.elevationGainM,
+      elevationLossM: metrics.elevationLossM,
+      path,
+      isCustom: true,
+      isArchived: false,
+    });
 
-        const altA = path[i][2];
-        const altB = path[i + 1][2];
-        if (typeof altA === 'number' && typeof altB === 'number') {
-          const deltaAlt = altB - altA;
-          if (deltaAlt > 0) elevationGainM += deltaAlt;
-          else elevationLossM += Math.abs(deltaAlt);
-        }
-      }
+    return sendOk(res, track, 201);
+  }));
 
-      const distanceKm = Math.round((totalMeters / 1000) * 10) / 10;
-      const estimatedDurationMin = Math.round((distanceKm / 4.0) * 60); // 4 km/h baseline
+  router.get('/:id', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const id = req.params.id as string;
+    const track = await requireExistingTrack(id);
+    const waypoints = await repos.waypoints.list({ trackId: id });
+    return sendOk(res, { ...track, waypoints });
+  }));
 
-      const track = await repos.tracks.create({
-        ...body,
-        userId: user.sub,
-        teamId: body.teamId || null,
-        distanceKm,
-        distance: `${distanceKm} км`,
-        time: `${Math.round(estimatedDurationMin / 60)} ч`,
-        type: 'Пеший',
-        altitude: path[0][2] ? `${Math.round(path[0][2])} м` : '0 м',
-        coordinates: `${path[0][0].toFixed(4)}° с.ш., ${path[0][1].toFixed(4)}° в.д.`,
-        estimatedDurationMin,
-        elevationGainM: Math.round(elevationGainM),
-        elevationLossM: Math.round(elevationLossM),
-        path,
-        isCustom: true,
-        isArchived: false,
-      });
+  router.put('/:id', authGuard.requireAuth, validateBody(updateTrackSchema), asyncHandler(async (req, res) => {
+    const id = req.params.id as string;
+    const { version, ...updateFields } = req.body;
+    const user = req.user!;
+    const track = await requireExistingTrack(id);
 
-      return res.status(201).json({
-        success: true,
-        data: track,
-      });
-    } catch (err) {
-      next(err);
+    if (user.role !== 'admin' && track.userId !== user.sub) {
+      throw new ForbiddenError('You can only modify your own tracks');
     }
-  });
 
-  // 3. Get Track by ID (with Waypoints)
-  router.get('/:id', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const track = await repos.tracks.findById(id);
-      if (!track) {
-        throw new NotFoundError('Track not found', 'TRACK_NOT_FOUND');
-      }
+    const updated = await repos.tracks.update(id, version, updateFields as any);
+    return sendOk(res, updated);
+  }));
 
-      const waypoints = await repos.waypoints.list({ trackId: id });
+  router.delete('/:id', authGuard.requireAuth, asyncHandler(async (req, res) => {
+    const id = req.params.id as string;
+    const { permanent } = req.query;
+    const user = req.user!;
+    const track = await requireExistingTrack(id);
 
-      return res.status(200).json({
-        success: true,
-        data: {
-          ...track,
-          waypoints,
-        },
-      });
-    } catch (err) {
-      next(err);
+    if (user.role !== 'admin' && track.userId !== user.sub) {
+      throw new ForbiddenError('You can only delete your own tracks');
     }
-  });
 
-  // 4. Update Track with OCC check
-  router.put('/:id', authGuard.requireAuth, validateBody(updateTrackSchema), async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const { version, ...updateFields } = req.body;
-      const user = req.user!;
+    const result = await repos.tracks.delete(id, permanent === 'true');
+    return sendOk(res, result);
+  }));
 
-      const track = await repos.tracks.findById(id);
-      if (!track) {
-        throw new NotFoundError('Track not found', 'TRACK_NOT_FOUND');
-      }
+  router.post('/:id/evaluate', authGuard.requireAuth, validateBody(evaluateTrackSchema), asyncHandler(async (req, res) => {
+    const id = req.params.id as string;
+    const { latitude, longitude, altitude, speed, heading, corridorWidthMeters } = req.body;
+    const track = await requireExistingTrack(id);
 
-      if (user.role !== 'admin' && track.userId !== user.sub) {
-        throw new ForbiddenError('You can only modify your own tracks');
-      }
-
-      const updated = await repos.tracks.update(id, version, updateFields as any);
-
-      return res.status(200).json({
-        success: true,
-        data: updated,
-      });
-    } catch (err) {
-      next(err);
+    const path = track.path;
+    if (!path || path.length < 2) {
+      throw new BadRequestError('Track does not have sufficient path points for evaluation');
     }
-  });
 
-  // 5. Delete or Archive Track
-  router.delete('/:id', authGuard.requireAuth, async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const { permanent } = req.query;
-      const user = req.user!;
+    const corridor = corridorWidthMeters || track.corridorWidthMeters || 50.0;
+    const evaluation = evaluateCrossTrack({ latitude, longitude, altitude }, path);
+    const isOffTrack = evaluation.crossTrackDistanceMeters > corridor;
 
-      const track = await repos.tracks.findById(id);
-      if (!track) {
-        throw new NotFoundError('Track not found', 'TRACK_NOT_FOUND');
-      }
+    let direction = undefined;
+    const alerts: string[] = [];
 
-      if (user.role !== 'admin' && track.userId !== user.sub) {
-        throw new ForbiddenError('You can only delete your own tracks');
-      }
-
-      const result = await repos.tracks.delete(id, permanent === 'true');
-      return res.status(200).json({
-        success: true,
-        data: result,
-      });
-    } catch (err) {
-      next(err);
+    if (typeof heading === 'number') {
+      const headingResult = evaluateHeadingDirection(heading, evaluation.segmentIndex, path);
+      direction = headingResult.direction;
+      if (headingResult.alert) alerts.push(headingResult.alert);
     }
-  });
 
-  // 6. Evaluate Navigation Cross-Track Distance & Progress
-  router.post('/:id/evaluate', authGuard.requireAuth, validateBody(evaluateTrackSchema), async (req: AuthenticatedRequest, res, next) => {
-    try {
-      const id = req.params.id as string;
-      const { latitude, longitude, altitude, speed, heading, corridorWidthMeters } = req.body;
-
-      const track = await repos.tracks.findById(id);
-      if (!track) {
-        throw new NotFoundError('Track not found', 'TRACK_NOT_FOUND');
-      }
-
-      const path = track.path;
-      if (!path || path.length < 2) {
-        throw new BadRequestError('Track does not have sufficient path points for evaluation');
-      }
-
-      const corridor = corridorWidthMeters || track.corridorWidthMeters || 50.0;
-      const evaluation = evaluateCrossTrack({ latitude, longitude, altitude }, path);
-
-      const isOffTrack = evaluation.crossTrackDistanceMeters > corridor;
-
-      // Bearing Analysis
-      let direction = undefined;
-      const alerts: string[] = [];
-
-      if (typeof heading === 'number') {
-        const segIdx = evaluation.segmentIndex;
-        const p1 = { latitude: path[segIdx][0], longitude: path[segIdx][1] };
-        const p2 = { latitude: path[segIdx + 1][0], longitude: path[segIdx + 1][1] };
-        const routeBearing = calculateBearing(p1, p2);
-
-        let delta = Math.abs(heading - routeBearing);
-        if (delta > 180) delta = 360 - delta;
-
-        const isMovingBackwards = delta > 120;
-        let directionStatus: 'ALIGNED' | 'DIVERGENT' | 'REVERSE' = 'ALIGNED';
-
-        if (isMovingBackwards) {
-          directionStatus = 'REVERSE';
-          alerts.push('Движение в обратном направлении!');
-        } else if (delta > 60) {
-          directionStatus = 'DIVERGENT';
-          alerts.push('Отклонение от азимута маршрута');
-        }
-
-        direction = {
-          routeBearingDeg: Math.round(routeBearing * 10) / 10,
-          hikerBearingDeg: heading,
-          bearingDeltaDeg: Math.round(delta * 10) / 10,
-          directionStatus,
-          isMovingBackwards,
-        };
-      }
-
-      if (isOffTrack) {
-        alerts.push(`Сход с маршрута! Отклонение: ${evaluation.crossTrackDistanceMeters} м (коридор: ${corridor} м)`);
-      }
-
-      const progressPercentage = evaluation.totalDistanceMeters > 0
-        ? Math.min(100, Math.round((evaluation.progressMeters / evaluation.totalDistanceMeters) * 1000) / 10)
-        : 0;
-
-      const currentSpeed = speed && speed > 0.2 ? speed : 1.1; // Default 1.1 m/s (~4 km/h)
-      const estimatedRemainingMinutes = Math.round(evaluation.remainingMeters / currentSpeed / 60);
-
-      return res.status(200).json({
-        success: true,
-        data: {
-          crossTrackDistanceMeters: evaluation.crossTrackDistanceMeters,
-          nearestPoint: evaluation.nearestPoint,
-          segmentIndex: evaluation.segmentIndex,
-          isOffTrack,
-          corridorWidthMeters: corridor,
-          progressMeters: evaluation.progressMeters,
-          progressPercentage,
-          remainingMeters: evaluation.remainingMeters,
-          totalDistanceMeters: evaluation.totalDistanceMeters,
-          estimatedRemainingMinutes,
-          direction,
-          alerts,
-        },
-      });
-    } catch (err) {
-      next(err);
+    if (isOffTrack) {
+      alerts.push(`Сход с маршрута! Отклонение: ${evaluation.crossTrackDistanceMeters} м (коридор: ${corridor} м)`);
     }
-  });
+
+    const progressPercentage = evaluation.totalDistanceMeters > 0
+      ? Math.min(100, Math.round((evaluation.progressMeters / evaluation.totalDistanceMeters) * 1000) / 10)
+      : 0;
+
+    const currentSpeed = speed && speed > 0.2 ? speed : 1.1;
+    const estimatedRemainingMinutes = Math.round(evaluation.remainingMeters / currentSpeed / 60);
+
+    return sendOk(res, {
+      crossTrackDistanceMeters: evaluation.crossTrackDistanceMeters,
+      nearestPoint: evaluation.nearestPoint,
+      segmentIndex: evaluation.segmentIndex,
+      isOffTrack,
+      corridorWidthMeters: corridor,
+      progressMeters: evaluation.progressMeters,
+      progressPercentage,
+      remainingMeters: evaluation.remainingMeters,
+      totalDistanceMeters: evaluation.totalDistanceMeters,
+      estimatedRemainingMinutes,
+      direction,
+      alerts,
+    });
+  }));
 
   return router;
 }

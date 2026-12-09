@@ -8,10 +8,7 @@ import type { IRouteRepository } from './interfaces';
 import type { Route } from '../domain/types';
 import { RouteSchema } from '../domain/schemas';
 import { Rbac } from '../security/rbac-service';
-import {
-  safeStorageGet,
-  safeStorageWriteJson,
-} from '@/shared/lib/resilient-storage';
+import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch, safeParseJson, toApiUrl } from '@/shared/lib/resilient-fetch';
 
 const STORAGE_KEY = 'hiker_routes_data';
@@ -77,7 +74,7 @@ export class LocalStorageRouteRepository implements IRouteRepository {
       return [];
     }
     try {
-      const raw = safeStorageGet(STORAGE_KEY);
+      const raw = resilientStorage.get(STORAGE_KEY);
       if (raw !== null) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -316,7 +313,7 @@ export class LocalStorageRouteRepository implements IRouteRepository {
 
   private save(routes: Route[]): void {
     if (!this.isClient()) return;
-    const res = safeStorageWriteJson(STORAGE_KEY, routes);
+    const res = resilientStorage.writeJson(STORAGE_KEY, routes);
     if (!res.ok) {
       console.warn('Routes saved in fallback memory due to storage quota limit.');
     }

@@ -12,7 +12,7 @@ import {
   DialogDescription,
   DialogFooter,
   DialogClose,
-} from '@/shared/ui/dialog';
+} from '@/shared/ui/overlays/dialog';
 import {
   Form,
   FormControl,
@@ -20,23 +20,23 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from '@/shared/ui/form';
-import { Input } from '@/shared/ui/input';
-import { Button } from '@/shared/ui/button';
+} from '@/shared/ui/forms/form';
+import { Input } from '@/shared/ui/forms/input';
+import { Button } from '@/shared/ui/primitives/button';
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from '@/shared/ui/select';
+} from '@/shared/ui/forms/select';
 import { UserPlus, Waypoints, Trash2, ShieldCheck, User, Calendar } from 'lucide-react';
-import { useToast } from '@/shared/hooks/use-toast';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import type { Group, Member } from '@/core/domain/types';
-import { Avatar, AvatarImage, AvatarFallback } from '@/shared/ui/avatar';
-import { Badge } from '@/shared/ui/badge';
-import { Label } from '@/shared/ui/label';
-import { ScrollArea } from '@/shared/ui/scroll-area';
+import { Avatar, AvatarImage, AvatarFallback } from '@/shared/ui/primitives/avatar';
+import { Badge } from '@/shared/ui/primitives/badge';
+import { Label } from '@/shared/ui/primitives/label';
+import { ScrollArea } from '@/shared/ui/primitives/scroll-area';
 import type { Route } from '@/entities/route';
 
 const formSchema = z.object({

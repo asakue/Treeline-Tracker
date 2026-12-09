@@ -1,14 +1,14 @@
 'use client';
 
 import { useState, useRef, useEffect } from 'react';
-import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/avatar';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
+import { Avatar, AvatarFallback, AvatarImage } from '@/shared/ui/primitives/avatar';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
 import { Send, Phone, ArrowLeft, AlertTriangle, ShieldAlert } from 'lucide-react';
-import { ScrollArea } from '@/shared/ui/scroll-area';
+import { ScrollArea } from '@/shared/ui/primitives/scroll-area';
 import { cn } from '@/shared/lib/utils';
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/shared/ui/card';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/shared/ui/primitives/card';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { TransportManager } from '@/core/transport/transport-manager';
 
 interface EmergencyMessage {

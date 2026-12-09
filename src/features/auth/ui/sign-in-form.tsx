@@ -2,11 +2,11 @@
 
 import React, { useState } from 'react';
 import { Mail, Lock, LogIn, AlertCircle, ArrowRight, ShieldCheck } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { Input } from '@/shared/ui/input';
-import { Label } from '@/shared/ui/label';
-import { Checkbox } from '@/shared/ui/checkbox';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Button } from '@/shared/ui/primitives/button';
+import { Input } from '@/shared/ui/forms/input';
+import { Label } from '@/shared/ui/primitives/label';
+import { Checkbox } from '@/shared/ui/forms/checkbox';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';
 

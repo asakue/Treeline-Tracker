@@ -13,8 +13,8 @@ import {
   Users,
   Waypoints,
 } from 'lucide-react';
-import { Button } from '@/shared/ui/button';
-import { useToast } from '@/shared/hooks/use-toast';
+import { Button } from '@/shared/ui/primitives/button';
+import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, type AuthSession } from '@/core/security/rbac-service';
 import { useAppContext } from '@/entities/app';
 import { cn } from '@/shared/lib/utils';
@@ -86,11 +86,11 @@ export function RoleActionHud({ onOpenChaos, onOpenAudit }: RoleActionHudProps) 
   const role = session.role;
 
   return (
-    <div className="flex items-center gap-1.5 px-1.5 py-1 bg-secondary/50 rounded-lg border border-border text-xs select-none">
+    <div className="flex flex-wrap items-center gap-1.5 px-1.5 py-1 bg-secondary/50 rounded-lg border border-border text-xs select-none max-w-full">
       {role === 'hiker' && (
         <>
-          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono text-[11px] font-semibold">
-            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse" />
+          <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 font-mono text-[11px] font-semibold shrink-0 whitespace-nowrap">
+            <span className="size-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
             <span>ТРЕК АКТИВЕН</span>
           </div>
 
