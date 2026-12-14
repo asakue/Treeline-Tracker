@@ -89,3 +89,6 @@ shots/
 deploy/.env
 deploy/mosquitto-password
 backups/
+
+# local debugging scratch (never committed)
+.dbg/

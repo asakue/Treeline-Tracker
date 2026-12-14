@@ -11,7 +11,10 @@ export default defineConfig({
     include: ['**/*.{test,spec}.{ts,tsx}'],
     exclude: ['**/node_modules/**', 'tests/e2e/**'],
     css: false,
-    pool: 'threads',
+    // Forks, not threads: several suites stub browser globals (fetch, navigator, localStorage), and a
+    // process boundary keeps those stubs from leaking between files. Threads also failed to start at
+    // all on the CI runner with vitest 4 (`Cannot read properties of undefined (reading 'bind')`).
+    pool: 'forks',
   },
   resolve: {
     alias: {

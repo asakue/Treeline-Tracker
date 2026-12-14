@@ -28,7 +28,8 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Node 22 LTS: vitest 4 and Next 15 both support it, and it matches local development.
+          node-version: 22
           cache: 'npm'
 
       - name: Install dependencies
