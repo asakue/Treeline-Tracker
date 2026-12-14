@@ -27,6 +27,13 @@ const nextConfig: NextConfig = {
       },
     ],
   },
+  webpack: (config, { isServer }) => {
+    //  is an optional native module loaded dynamically; never let webpack try to bundle it.
+    if (isServer) {
+      config.externals = [...(config.externals ?? []), 'argon2'];
+    }
+    return config;
+  },
   async headers() {
     return [
       {

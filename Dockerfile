@@ -4,8 +4,11 @@
 # ==============================================================================
 
 # 1. Base image
-FROM node:20-alpine AS base
-RUN apk add --no-cache libc6-compat
+# Debian slim, not Alpine: the optional native argon2 module ships prebuilt binaries for glibc, so
+# password hashing in production is Argon2id rather than the scrypt fallback. On musl the prebuild is
+# skipped by npm and the app would silently degrade.
+FROM node:22-bookworm-slim AS base
+RUN apt-get update  && apt-get install -y --no-install-recommends ca-certificates openssl  && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 
 # 2. Dependencies
@@ -17,6 +20,9 @@ COPY packages/lora-mesh/package*.json ./packages/lora-mesh/
 COPY backend/package*.json ./backend/
 
 RUN npm ci
+
+# Fail the build instead of degrading silently: without this binary the app falls back to scrypt.
+RUN node -e "require('argon2'); console.log('argon2 ok')"
 
 # 3. Builder
 FROM base AS builder
@@ -42,8 +48,7 @@ ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 # AUTH_JWT_SECRET is validated at first use and must be provided at runtime.
 
-RUN addgroup --system --gid 1001 nodejs
-RUN adduser --system --uid 1001 nextjs
+RUN groupadd --system --gid 1001 nodejs  && useradd --system --uid 1001 --gid nodejs nextjs
 
 COPY --from=builder /app/public ./public
 
