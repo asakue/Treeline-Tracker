@@ -70,6 +70,11 @@ export interface AuthStore {
    * Anonymous guests are excluded on purpose: they must never consume the bootstrap-admin slot.
    */
   countRegisteredUsers(): Promise<number>;
+  /**
+   * Removes the account and everything that belongs to it (refresh families, reset tickets).
+   * Returns `true` when a record was actually deleted.
+   */
+  deleteUser(userId: string): Promise<boolean>;
 
   createRefreshToken(record: RefreshTokenRecord): Promise<void>;
   findRefreshToken(tokenHash: string): Promise<RefreshTokenRecord | null>;
@@ -120,6 +125,21 @@ export class InMemoryAuthStore implements AuthStore {
       if (!user.isAnonymous) registered += 1;
     }
     return registered;
+  }
+
+  async deleteUser(userId: string): Promise<boolean> {
+    const user = this.users.get(userId);
+    if (!user) return false;
+
+    this.users.delete(userId);
+    this.emailIndex.delete(user.email);
+    for (const [hash, record] of this.refreshTokens.entries()) {
+      if (record.userId === userId) this.refreshTokens.delete(hash);
+    }
+    for (const [hash, record] of this.passwordResets.entries()) {
+      if (record.userId === userId) this.passwordResets.delete(hash);
+    }
+    return true;
   }
 
   async createRefreshToken(record: RefreshTokenRecord): Promise<void> {

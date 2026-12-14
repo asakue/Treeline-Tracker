@@ -48,6 +48,11 @@ export interface AuthenticateOptions {
    */
   requireMfa?: boolean;
   /**
+   * Demand the second factor only for these roles, mirroring the matrix where `canViewAuditLog` is
+   * MFA-gated for rescuer/admin but not for a guide.
+   */
+  requireMfaFor?: ValidRole[];
+  /**
    * Permit an unauthenticated, unprivileged read-only placeholder identity.
    * The placeholder is always `hiker`, is never treated as authenticated and can never
    * satisfy `requiredRole`. Off by default: private SAR data must not leak.
@@ -177,7 +182,11 @@ export async function authenticateRequest(
     };
   }
 
-  if (options.requireMfa && !authenticatedUser.isMfaVerified) {
+  const mfaRequired =
+    options.requireMfa === true ||
+    (Array.isArray(options.requireMfaFor) && options.requireMfaFor.includes(authenticatedUser.role));
+
+  if (mfaRequired && !authenticatedUser.isMfaVerified) {
     return {
       authenticated: false,
       user: null,

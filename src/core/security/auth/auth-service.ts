@@ -169,7 +169,9 @@ export type AuthAuditEvent =
   | { type: 'MFA_ENABLED'; userId: string }
   | { type: 'MFA_VERIFIED'; userId: string }
   | { type: 'MFA_VERIFICATION_FAILED'; userId: string }
-  | { type: 'MFA_DISABLED'; userId: string };
+  | { type: 'MFA_DISABLED'; userId: string }
+  | { type: 'ACCOUNT_DELETION_FAILED'; userId: string; reason: 'wrong_password' | 'mfa_required' }
+  | { type: 'ACCOUNT_DELETED'; userId: string };
 
 export interface AuthService {
   register(input: {
@@ -194,6 +196,11 @@ export interface AuthService {
   verifyMfa(input: { userId: string; code: string }): Promise<{ verified: true; verifiedUntil: number; usedRecoveryCode: boolean }>;
   disableMfa(input: { userId: string; code: string }): Promise<PublicUser>;
   hasMfaEnabled(userId: string): Promise<boolean>;
+  /**
+   * Deletes the account for good. Requires the password, and the second factor when it is enabled:
+   * a live session alone must not be able to erase an account.
+   */
+  deleteAccount(input: { userId: string; password: string; code?: string }): Promise<{ email: string | null }>;
 }
 
 function isMfaActiveForSession(user: AuthUserRecord, timestamp: number): boolean {
@@ -695,6 +702,41 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     return Boolean(user?.totpEnabledAt);
   }
 
+  async function deleteAccount(input: { userId: string; password: string; code?: string }): Promise<{ email: string | null }> {
+    const user = await requireAccount(input.userId);
+    if (user.isAnonymous) {
+      throw new AuthError('VALIDATION_ERROR', 'Гостевой аккаунт удаляется автоматически: удалять нечего');
+    }
+    if (!user.passwordHash) {
+      throw new AuthError('VALIDATION_ERROR', 'У аккаунта нет пароля: обратитесь к администратору');
+    }
+
+    const passwordOk = await passwordHasher.verify(input.password ?? '', user.passwordHash);
+    if (!passwordOk) {
+      audit({ type: 'ACCOUNT_DELETION_FAILED', userId: user.id, reason: 'wrong_password' });
+      throw new AuthError('INVALID_CREDENTIALS', 'Неверный пароль: удаление отменено');
+    }
+
+    if (user.totpEnabledAt) {
+      const timestamp = now();
+      const totp = verifyTotpCode(user.totpSecret ?? '', input.code ?? '', { nowMs: timestamp });
+      const recovery = totp.valid ? false : findRecoveryCodeIndex(user.recoveryCodeHashes ?? [], input.code ?? '') !== -1;
+      if (!totp.valid && !recovery) {
+        audit({ type: 'ACCOUNT_DELETION_FAILED', userId: user.id, reason: 'mfa_required' });
+        throw new AuthError('INVALID_CREDENTIALS', 'Нужен действующий код второго фактора');
+      }
+    }
+
+    const timestamp = now();
+    await store.revokeAllRefreshTokens(user.id, timestamp);
+    const deleted = await store.deleteUser(user.id);
+    if (!deleted) {
+      throw new AuthError('VALIDATION_ERROR', 'Аккаунт уже удалён');
+    }
+    audit({ type: 'ACCOUNT_DELETED', userId: user.id });
+    return { email: user.email };
+  }
+
   async function requestPasswordReset(emailRaw: string): Promise<{ requested: true }> {
     const email = assertEmail(emailRaw);
     const user = await store.getUserByEmail(email);
@@ -769,6 +811,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     verifyMfa,
     disableMfa,
     hasMfaEnabled,
+    deleteAccount,
   };
 }
 

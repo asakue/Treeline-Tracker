@@ -161,6 +161,28 @@ export interface ServerDataStore {
   getEmergency(id: string): Promise<EmergencyEvent | null>;
   createEmergency(input: EmergencyInput): Promise<EmergencyEvent>;
   resolveEmergency(id: string, resolvedBy: string): Promise<EmergencyEvent>;
+
+  /**
+   * Personal data of one account, for a data-subject export request.
+   * Returns only what belongs to that person, never other members' telemetry.
+   */
+  collectUserData(userId: string): Promise<{
+    profile: UserProfileRecord | null;
+    memberships: Array<{ groupId: string; groupName: string; memberId: string }>;
+    location: LocationUpdate | null;
+    emergencies: EmergencyEvent[];
+  }>;
+
+  /**
+   * Removes the traces an account leaves in shared data: its profile, its membership entries and its
+   * last known position. Groups, routes and other members stay intact — deleting one account must not
+   * erase the expedition's history for everyone else.
+   */
+  purgeUserTraces(userId: string): Promise<{
+    profileRemoved: boolean;
+    membershipsRemoved: number;
+    locationRemoved: boolean;
+  }>;
 }
 
 function assertSafeKey(value: unknown, label: string): string {
@@ -616,6 +638,46 @@ export function createServerDataStore(
     async listLocations() {
       const document = await driver.read();
       return document.locations;
+    },
+
+    async collectUserData(userIdRaw) {
+      const userId = assertSafeKey(userIdRaw, 'userId');
+      const document = await driver.read();
+
+      const memberships = document.groups.flatMap((group) =>
+        (group.hikers ?? [])
+          .filter((member) => member.id === userId)
+          .map((member) => ({ groupId: group.id, groupName: group.name, memberId: member.id }))
+      );
+
+      return {
+        profile: document.profiles[userId] ?? null,
+        memberships,
+        location: document.locations[userId] ?? null,
+        emergencies: document.emergencies.filter((event) => event.senderId === userId),
+      };
+    },
+
+    async purgeUserTraces(userIdRaw) {
+      const userId = assertSafeKey(userIdRaw, 'userId');
+
+      return driver.mutate((document) => {
+        const profileRemoved = Boolean(document.profiles[userId]);
+        delete document.profiles[userId];
+
+        let membershipsRemoved = 0;
+        for (const group of document.groups) {
+          if (!Array.isArray(group.hikers)) continue;
+          const before = group.hikers.length;
+          group.hikers = group.hikers.filter((member) => member.id !== userId);
+          membershipsRemoved += before - group.hikers.length;
+        }
+
+        const locationRemoved = Boolean(document.locations[userId]);
+        delete document.locations[userId];
+
+        return { profileRemoved, membershipsRemoved, locationRemoved };
+      });
     },
 
     async listEmergencies(query) {

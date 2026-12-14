@@ -22,6 +22,7 @@ import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 import { RoleCapabilitiesPanel } from './role-capabilities';
 import { MfaEnrollmentPanel } from './mfa-enrollment-panel';
+import { AccountDataPanel } from './account-data-panel';
 
 interface SessionSecurityCardProps {
   session: AuthSession;
@@ -233,6 +234,12 @@ export function SessionSecurityCard({ session, onLoggedOut }: SessionSecurityCar
           </div>
         </form>
       )}
+
+      {/* Data-subject rights: export and account deletion */}
+      <AccountDataPanel
+        mfaEnabled={Boolean(session.mfaEnabled)}
+        onDeleted={() => onLoggedOut?.()}
+      />
 
       {/* Actions */}
       <div className="pt-1 flex flex-col gap-2">

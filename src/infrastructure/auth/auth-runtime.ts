@@ -18,6 +18,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createAuthService, type AuthService, type AuthAuditEvent } from '@/core/security/auth/auth-service';
 import { passwordHasher } from '@/core/security/auth/password';
+import type { AuditEventInput } from '@/core/security/audit/audit-journal';
+import { getAuditJournal } from '@/infrastructure/audit/audit-runtime';
 import {
   buildResetLink,
   readMailConfig,
@@ -94,8 +96,64 @@ export function resolveSigningKeys(): { current: Uint8Array; previous?: Uint8Arr
   return { current: toKey(readDevSecretFile(resolveDataDirectory())) };
 }
 
+/**
+ * Maps a domain auth event onto the durable audit journal (see `audit-journal.ts`).
+ *
+ * Account deletion is mapped deliberately to `null`: the account route records it with the actor's
+ * role and the cleanup counts, so mirroring it here would produce two entries for one action.
+ */
+function toJournalEntry(event: AuthAuditEvent): AuditEventInput | null {
+  const base = {
+    actorId: 'userId' in event ? event.userId : null,
+    actorRole: 'role' in event ? event.role : null,
+    anonymous: false,
+    ipAddress: 'ipAddress' in event ? (event.ipAddress ?? null) : null,
+  } as const;
+
+  switch (event.type) {
+    case 'LOGIN_SUCCESS':
+      return { ...base, action: 'auth.login', outcome: 'success' };
+    case 'LOGIN_FAILED':
+      return { ...base, action: 'auth.login_failed', outcome: 'failure', detail: { email: event.email } };
+    case 'ACCOUNT_CREATED':
+      return { ...base, action: 'auth.register', outcome: 'success' };
+    case 'GUEST_SESSION':
+      return { ...base, action: 'auth.guest', outcome: 'success', anonymous: true };
+    case 'LOGOUT':
+      return { ...base, action: 'auth.logout', outcome: 'success', detail: { allDevices: event.allDevices } };
+    case 'ACCOUNT_LOCKED':
+      return { ...base, action: 'auth.login_failed', outcome: 'failure', detail: { reason: 'locked_out' } };
+    case 'PASSWORD_RESET_REQUESTED':
+      return { ...base, actorId: event.userId, action: 'auth.password_reset_requested', outcome: 'success' };
+    case 'PASSWORD_RESET_COMPLETED':
+      return { ...base, action: 'auth.password_reset_completed', outcome: 'success' };
+    case 'MFA_ENROLLMENT_FAILED':
+      return { ...base, action: 'mfa.enrollment_failed', outcome: 'failure' };
+    case 'MFA_ENABLED':
+      return { ...base, action: 'mfa.enabled', outcome: 'success' };
+    case 'MFA_VERIFIED':
+      return { ...base, action: 'mfa.verified', outcome: 'success' };
+    case 'MFA_VERIFICATION_FAILED':
+      return { ...base, action: 'mfa.verification_failed', outcome: 'failure' };
+    case 'MFA_DISABLED':
+      return { ...base, action: 'mfa.disabled', outcome: 'success' };
+    case 'ACCOUNT_DELETED':
+    case 'ACCOUNT_DELETION_FAILED':
+      return null;
+    default:
+      return { ...base, action: 'auth.login', outcome: 'failure', detail: { reason: 'unmapped_event' } };
+  }
+}
+
 function auditLogger(event: AuthAuditEvent): void {
   console.info(`[auth-audit] ${JSON.stringify({ ...event, at: new Date().toISOString() })}`);
+
+  // Mirror into the durable journal so operations can answer "who did what" later.
+  const entry = toJournalEntry(event);
+  if (!entry) return;
+  void getAuditJournal()
+    .append(entry)
+    .catch((error) => console.error('[audit] journal append failed:', error));
 }
 
 function passwordResetDelivery(): (user: { email: string | null; id: string }, token: string) => void {

@@ -53,6 +53,9 @@ describe('Backend boundary (ADR-020)', () => {
   it('keeps the Next.js API surface explicit', () => {
     // Adding a route is a deliberate act: extend this list together with the ADR.
     expect(nextRoutes).toEqual([
+      '/api/account',
+      '/api/account/export',
+      '/api/admin/audit',
       '/api/auth/guest',
       '/api/auth/login',
       '/api/auth/logout',

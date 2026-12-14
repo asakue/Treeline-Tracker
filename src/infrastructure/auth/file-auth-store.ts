@@ -142,6 +142,16 @@ export class FileAuthStore implements AuthStore {
     });
   }
 
+  async deleteUser(userId: string): Promise<boolean> {
+    return this.mutate((document) => {
+      const before = document.users.length;
+      document.users = document.users.filter((user) => user.id !== userId);
+      document.refreshTokens = document.refreshTokens.filter((token) => token.userId !== userId);
+      document.passwordResets = document.passwordResets.filter((reset) => reset.userId !== userId);
+      return document.users.length !== before;
+    });
+  }
+
   async countRegisteredUsers(): Promise<number> {
     const document = await this.load();
     return document.users.filter((user) => !user.isAnonymous).length;
