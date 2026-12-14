@@ -6,7 +6,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { AuthError, type IssuedSession } from '@/core/security/auth/auth-service';
+import { isAuthError, type IssuedSession } from '@/core/security/auth/auth-service';
 import {
   REFRESH_TOKEN_COOKIE,
   applySessionCookies,
@@ -53,13 +53,13 @@ export function jsonNoStore<T>(payload: T, init?: ResponseInit): NextResponse {
 }
 
 export function authErrorResponse(error: unknown): NextResponse {
-  if (error instanceof AuthError) {
+  if (isAuthError(error)) {
     const response = NextResponse.json(
       { success: false, error: error.message, code: error.code },
       { status: error.status }
     );
     response.headers.set('Cache-Control', 'no-store');
-    const retryAfter = (error as AuthError & { retryAfterSeconds?: number }).retryAfterSeconds;
+    const retryAfter = (error as unknown as { retryAfterSeconds?: number }).retryAfterSeconds;
     if (retryAfter) response.headers.set('Retry-After', String(retryAfter));
     return response;
   }

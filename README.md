@@ -2,9 +2,9 @@
 
 **Отказоустойчивая автономная геоинформационная и тактическая веб-платформа для горного туризма, экспедиций и поисково-спасательных операций (SAR)**
 
-[![Version](https://img.shields.io/badge/Version-0.9.1-blue?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-0.9.2-blue?style=flat-square)](#)
 [![Architecture](https://img.shields.io/badge/Architecture-Self--Hosted_PostGIS_+_WebSocket_+_LoRa-blue?style=flat-square)](#)
-[![Tests](https://img.shields.io/badge/Tests-684%20Passed%20(543%20Vitest%20%2B%20141%20E2E)-success?style=flat-square)](#)
+[![Tests](https://img.shields.io/badge/Tests-731%20Passed%20(590%20Vitest%20%2B%20141%20E2E)-success?style=flat-square)](#)
 [![Deslop](https://img.shields.io/badge/Deslop--Please-0%20Issues-brightgreen?style=flat-square)](#)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-blue?style=flat-square)](#)
 [![Next.js](https://img.shields.io/badge/Next.js-15.5.28-black?style=flat-square)](#)
@@ -18,6 +18,11 @@
 **Treeline Tracker** — защищенная полнофункциональная модульная веб-платформа для навигации, координации туристических и спасательных групп в труднодоступных горных районах при нестабильном или полностью отсутствующем интернет-соединении.
 
 Система построена по принципу **Offline-First & Zero-Trust (Self-Hosted Stack)** и не зависит от проприетарных облачных БД (Cloud Firestore / Firebase полностью удалены, см. `ADR-012`). Архитектура объединяет клиентское Next.js-приложение (Feature-Sliced Design), независимый Express REST/WebSocket-бэкенд на **PostgreSQL 16 + PostGIS 3.4** (Drizzle ORM), MQTT-брокер **Eclipse Mosquitto**, изоморфный радио-пакет **`@treeline/lora-mesh`** (Meshtastic / MeshCore по WebSerial, Web Bluetooth и MQTT) и ИИ-модуль поиска пропавших на базе **Google Genkit + Gemini 2.5 Flash**.
+
+> **Второй фактор по-настоящему (v0.9.2):** секрет TOTP генерирует сервер, код проверяется на сервере
+> (RFC 6238, окно ±1 шаг, защита от повтора), коды восстановления хранятся только как хеши, а
+> подтверждение привязано к сеансу и сбрасывается при новом входе. Счётчики попыток входа и MFA
+> лежат на постоянном томе и переживают перезапуск (`ADR-023`).
 
 > **Роли и интерфейс (v0.9.0):** матрица прав живёт в одном модуле (`src/core/security/permissions.ts`) и используется интерфейсом, документацией и тестами (`docs/02-requirements/rbac-matrix.md`). Экраны и действия закрыты для ролей, которые не имеют прав; недоступный раздел объясняет причину. Клиентское «переключение роли» удалено — роль назначает только сервер (`ADR-021`).
 
@@ -250,7 +255,7 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 |---|---|---:|---:|---|
 | Контур | Инструмент | Тесты | Статус |
 |---|---|---:|---|
-| Приложение (`src/`) | Vitest + React Testing Library + JSDOM | 543 | `PASS` |
+| Приложение (`src/`) | Vitest + React Testing Library + JSDOM | 590 | `PASS` |
 | LoRa Mesh (`packages/lora-mesh/`) | Vitest (codecs, protobuf, MQTT-over-WebSocket, routing) | 48 | `PASS` |
 | End-to-End (`tests/e2e/`) | Standalone E2E Runner (собственный сервер) | 141 | `PASS` |
 | Архитектура | `deslop-please` (workspace + изолированный `src/`) | 0 issues | `PASS` |
@@ -305,6 +310,7 @@ Railway подхватывает `railway.json`. HTTPS обязателен: б�
 - [Криптография E2EE, идентичность и RBAC](./docs/04-security/encryption.md)
 - [Матрица ролей и прав (RBAC)](./docs/02-requirements/rbac-matrix.md)
 - [ADR-021: ролевой интерфейс](./docs/03-architecture/adr/ADR-021-rbac-interface.md)
+- [ADR-023: серверный второй фактор и долговременные лимиты](./docs/03-architecture/adr/ADR-023-server-mfa-and-durable-limits.md)
 - [Функциональные и нефункциональные требования](./docs/02-requirements/functional.md)
 - [Развертывание на Railway и в Docker](./docs/railway-deployment.md)
 - [Журнал изменений (CHANGELOG)](./CHANGELOG.md)

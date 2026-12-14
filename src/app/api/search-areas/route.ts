@@ -79,8 +79,12 @@ export async function POST(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 20, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
+  // Matches the RBAC matrix exactly: `canAccessSARAI` belongs to rescuer and admin, and is
+  // MFA-gated for both. Previously a guide could call this endpoint directly even though the
+  // interface hid the button — the matrix has to hold on the server, not only in the UI.
   const auth = await authenticateRequest(req, {
-    requiredRole: ['guide', 'rescuer', 'admin'],
+    requiredRole: ['rescuer', 'admin'],
+    requireMfa: true,
   });
   if (!auth.authenticated) return auth.response;
 

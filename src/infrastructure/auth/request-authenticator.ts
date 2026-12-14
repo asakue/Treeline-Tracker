@@ -43,6 +43,11 @@ export interface AuthenticateOptions {
   /** Roles allowed to proceed. Anything else yields 403. */
   requiredRole?: ValidRole[] | ValidRole;
   /**
+   * Demand a confirmed second factor for this request (`MFA_REQUIRED` with 403 otherwise).
+   * Used by the endpoints that touch the most sensitive data: SAR planning and role management.
+   */
+  requireMfa?: boolean;
+  /**
    * Permit an unauthenticated, unprivileged read-only placeholder identity.
    * The placeholder is always `hiker`, is never treated as authenticated and can never
    * satisfy `requiredRole`. Off by default: private SAR data must not leak.
@@ -169,6 +174,21 @@ export async function authenticateRequest(
       authenticated: false,
       user: null,
       response: forbidden(`Недостаточно прав доступа для роли "${authenticatedUser.role}"`),
+    };
+  }
+
+  if (options.requireMfa && !authenticatedUser.isMfaVerified) {
+    return {
+      authenticated: false,
+      user: null,
+      response: NextResponse.json(
+        {
+          success: false,
+          error: 'Для этого действия требуется подтверждённый второй фактор',
+          code: 'MFA_REQUIRED',
+        },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      ),
     };
   }
 

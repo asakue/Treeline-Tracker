@@ -27,5 +27,6 @@ describe('Architectural Integrity Gate (deslop-please)', () => {
     expect(report.totalCount).toBe(0);
     expect(report.workspace?.count).toBe(0);
     expect(report.root?.count).toBe(0);
-  });
+    // The Vitest default (5 s) is shorter than a cold run of the checker on a busy machine.
+  }, 180_000);
 });

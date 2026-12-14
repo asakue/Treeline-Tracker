@@ -19,6 +19,19 @@ export interface AuthUserRecord {
   isAnonymous: boolean;
   isActive: boolean;
   isMfaVerified: boolean;
+  /** Base32 TOTP secret. Present while an enrollment is pending or active. */
+  totpSecret?: string | null;
+  /** Set once the user confirmed a code: TOTP is active for this account. */
+  totpEnabledAt?: number | null;
+  /** Last TOTP step accepted, so a code cannot be replayed inside its own window. */
+  lastTotpCounter?: number | null;
+  /** SHA-256 of one-time recovery codes (never the codes themselves). */
+  recoveryCodeHashes?: string[];
+  /**
+   * Second factor confirmed until this moment. Reset on every new login, so "verified"
+   * belongs to a session and not to the account forever.
+   */
+  mfaVerifiedUntil?: number | null;
   createdAt: number;
   updatedAt: number;
   lastLoginAt: number | null;

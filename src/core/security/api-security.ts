@@ -6,6 +6,7 @@
 
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { getRateLimitStore } from './rate-limit-store';
 
 interface RateLimitRecord {
   count: number;
@@ -149,6 +150,51 @@ export function enforceRateLimit(
     );
   }
   return null;
+}
+
+/** Same client-IP derivation as the in-memory limiter, kept in one place. */
+function clientIp(req: NextRequest): string {
+  const forwarded = req.headers.get('x-forwarded-for');
+  const realIp = req.headers.get('x-real-ip');
+  const ipPattern = /^([0-9]{1,3}\.){3}[0-9]{1,3}$|^([a-fA-F0-9:]+)$/;
+
+  if (realIp && ipPattern.test(realIp.trim())) return realIp.trim();
+  if (forwarded) {
+    const candidate = forwarded.split(',')[0]?.trim() ?? '';
+    if (ipPattern.test(candidate)) return candidate;
+  }
+  return '127.0.0.1';
+}
+
+/**
+ * Durable limit for the sign-in endpoints (login, register, second factor, reset).
+ *
+ * Unlike `enforceRateLimit`, the counters live in a store that survives a restart and is shared by
+ * every process that mounts the same data directory — a brake on brute force, not a speed bump.
+ */
+export async function enforceDurableRateLimit(
+  req: NextRequest,
+  options: { limit: number; windowMs: number; scope?: string }
+): Promise<NextResponse | null> {
+  const scope = options.scope ?? req.nextUrl.pathname;
+  const decision = await getRateLimitStore().consume(`${clientIp(req)}:${scope}`, {
+    limit: options.limit,
+    windowMs: options.windowMs,
+  });
+
+  if (decision.allowed) return null;
+
+  return NextResponse.json(
+    {
+      success: false,
+      error: 'Слишком много попыток. Подождите и повторите.',
+      code: 'RATE_LIMIT_EXCEEDED',
+    },
+    {
+      status: 429,
+      headers: { 'Retry-After': String(decision.retryAfter ?? 60), 'Cache-Control': 'no-store' },
+    }
+  );
 }
 
 /**

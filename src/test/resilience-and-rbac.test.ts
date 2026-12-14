@@ -141,18 +141,18 @@ describe('Resilience, OCC, RBAC & Transport Integration Tests', () => {
       expect(canRole('rescuer', 'canAccessSARAI', { isMfaVerified: true })).toBe(true);
     });
 
-    it('requires and validates 6-digit MFA for rescuer role', () => {
+    it('never grants MFA from a locally typed code — the server must confirm it', async () => {
       expect(ROLE_PERMISSIONS.rescuer.requiresMfa).toBe(true);
       expect(Rbac.getSession().role).toBe('hiker');
 
-      // Valid 6-digit code
-      const verified = Rbac.verifyMfa('654321');
-      expect(verified).toBe(true);
-      expect(Rbac.getSession().isMfaVerified).toBe(true);
+      // Before the server answers, the flag stays false: this used to become true for any 6 digits.
+      expect(Rbac.getSession().isMfaVerified).toBe(false);
 
-      // Invalid code rejection
-      const invalidResult = Rbac.verifyMfa('abc');
-      expect(invalidResult).toBe(false);
+      // No session/endpoint in this unit test, so the server call fails and MFA stays closed.
+      await expect(Rbac.verifyMfa('654321')).resolves.toBe(false);
+      expect(Rbac.getSession().isMfaVerified).toBe(false);
+
+      await expect(Rbac.verifyMfa('abc')).resolves.toBe(false);
     });
 
     it('applies a server session and supports seamless account linking', () => {

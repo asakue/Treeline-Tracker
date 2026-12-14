@@ -23,6 +23,14 @@ import type {
 import type { PasswordHasher } from './password';
 import { verifyAgainstDecoyHash } from './password';
 import {
+  buildOtpAuthUrl,
+  findRecoveryCodeIndex,
+  generateRecoveryCodes,
+  generateTotpSecret,
+  hashRecoveryCode,
+  verifyTotpCode,
+} from './totp';
+import {
   ACCESS_TOKEN_TTL_SECONDS,
   REFRESH_TOKEN_TTL_SECONDS,
   createRefreshToken,
@@ -60,6 +68,14 @@ const ERROR_STATUS: Record<AuthErrorCode, number> = {
 export class AuthError extends Error {
   readonly code: AuthErrorCode;
   readonly status: number;
+  /**
+   * Structural marker, not just `instanceof`.
+   *
+   * Next.js can load this module twice in one server process (different chunks of the graph), and
+   * then `error instanceof AuthError` is false for an error thrown by the very same class — the
+   * response becomes an opaque 500 instead of the intended 401/403. The brand survives that split.
+   */
+  readonly isAuthError = true;
 
   constructor(code: AuthErrorCode, message: string) {
     super(message);
@@ -69,11 +85,26 @@ export class AuthError extends Error {
   }
 }
 
+/** Recognizes an `AuthError` across duplicate module instances; status is never taken from the error itself. */
+export function isAuthError(error: unknown): error is AuthError {
+  if (error instanceof AuthError) return true;
+  if (!error || typeof error !== 'object') return false;
+  const candidate = error as { isAuthError?: unknown; code?: unknown; message?: unknown };
+  return (
+    candidate.isAuthError === true &&
+    typeof candidate.code === 'string' &&
+    typeof candidate.message === 'string' &&
+    Object.prototype.hasOwnProperty.call(ERROR_STATUS, candidate.code)
+  );
+}
+
 export const PASSWORD_MIN_LENGTH = 8;
 export const PASSWORD_MAX_LENGTH = 200;
 /** Roles a brand-new public account may request for itself. */
 const SELF_ASSIGNABLE_ROLES: readonly UserRole[] = ['hiker', 'guide'];
 const MINUTE = 60 * 1000;
+/** How long one second-factor confirmation lasts before the code is asked again. */
+export const MFA_SESSION_TTL_MS = 8 * 60 * MINUTE;
 
 export interface PublicUser {
   id: string;
@@ -81,8 +112,18 @@ export interface PublicUser {
   displayName: string;
   role: UserRole;
   isAnonymous: boolean;
+  /** Second factor confirmed for the current session (server-checked, never client-asserted). */
   isMfaVerified: boolean;
+  /** TOTP is enrolled for this account. */
+  mfaEnabled: boolean;
   createdAt: number;
+}
+
+export interface MfaEnrollment {
+  secret: string;
+  otpauthUrl: string;
+  /** Recovery codes are shown exactly once, at confirmation time. */
+  recoveryCodes?: string[];
 }
 
 export interface IssuedSession {
@@ -123,7 +164,12 @@ export type AuthAuditEvent =
   | { type: 'TOKEN_REUSE_DETECTED'; userId: string; familyId: string }
   | { type: 'LOGOUT'; userId: string; allDevices: boolean }
   | { type: 'PASSWORD_RESET_REQUESTED'; userId: string | null }
-  | { type: 'PASSWORD_RESET_COMPLETED'; userId: string };
+  | { type: 'PASSWORD_RESET_COMPLETED'; userId: string }
+  | { type: 'MFA_ENROLLMENT_FAILED'; userId: string }
+  | { type: 'MFA_ENABLED'; userId: string }
+  | { type: 'MFA_VERIFIED'; userId: string }
+  | { type: 'MFA_VERIFICATION_FAILED'; userId: string }
+  | { type: 'MFA_DISABLED'; userId: string };
 
 export interface AuthService {
   register(input: {
@@ -139,16 +185,30 @@ export interface AuthService {
   resolveAccessToken(token: string): Promise<PublicUser | null>;
   requestPasswordReset(email: string): Promise<{ requested: true }>;
   resetPassword(input: { token: string; password: string }): Promise<void>;
+  /**
+   * Second factor (TOTP). Enrollment needs the current password so a stolen session alone cannot
+   * attach an attacker's authenticator to the account.
+   */
+  beginMfaEnrollment(input: { userId: string; currentPassword: string }): Promise<MfaEnrollment>;
+  confirmMfaEnrollment(input: { userId: string; code: string }): Promise<MfaEnrollment>;
+  verifyMfa(input: { userId: string; code: string }): Promise<{ verified: true; verifiedUntil: number; usedRecoveryCode: boolean }>;
+  disableMfa(input: { userId: string; code: string }): Promise<PublicUser>;
+  hasMfaEnabled(userId: string): Promise<boolean>;
 }
 
-function toPublicUser(user: AuthUserRecord): PublicUser {
+function isMfaActiveForSession(user: AuthUserRecord, timestamp: number): boolean {
+  return Boolean(user.totpEnabledAt) && (user.mfaVerifiedUntil ?? 0) > timestamp;
+}
+
+function toPublicUser(user: AuthUserRecord, timestamp = Date.now()): PublicUser {
   return {
     id: user.id,
     email: user.isAnonymous ? null : user.email,
     displayName: user.displayName,
     role: user.role,
     isAnonymous: user.isAnonymous,
-    isMfaVerified: user.isMfaVerified,
+    isMfaVerified: isMfaActiveForSession(user, timestamp),
+    mfaEnabled: Boolean(user.totpEnabledAt),
     createdAt: user.createdAt,
   };
 }
@@ -238,7 +298,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     await store.purgeExpiredRefreshTokens(timestamp);
 
     return {
-      user: toPublicUser(user),
+      user: toPublicUser(user, timestamp),
       accessToken: access.token,
       accessTokenExpiresAt: access.expiresAt * 1000,
       refreshToken: refresh.raw,
@@ -287,6 +347,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       isAnonymous: false,
       isActive: true,
       isMfaVerified: false,
+      totpSecret: null,
+      totpEnabledAt: null,
+      lastTotpCounter: null,
+      recoveryCodeHashes: [],
+      mfaVerifiedUntil: null,
       createdAt: timestamp,
       updatedAt: timestamp,
       lastLoginAt: timestamp,
@@ -365,6 +430,9 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       lockedUntil: null,
       lastLoginAt: timestamp,
       updatedAt: timestamp,
+      // A correct password alone must not inherit an older second-factor confirmation.
+      mfaVerifiedUntil: null,
+      isMfaVerified: false,
     });
 
     audit({ type: 'LOGIN_SUCCESS', userId: user.id, ipAddress: context?.ipAddress ?? null });
@@ -394,6 +462,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
       isAnonymous: true,
       isActive: true,
       isMfaVerified: false,
+      totpSecret: null,
+      totpEnabledAt: null,
+      lastTotpCounter: null,
+      recoveryCodeHashes: [],
+      mfaVerifiedUntil: null,
       createdAt: timestamp,
       updatedAt: timestamp,
       lastLoginAt: timestamp,
@@ -472,15 +545,154 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     const user = await store.getUserById(claims.uid);
     if (!user || !user.isActive) return null;
 
+    // The role and the second-factor state come from the account, not from the token body.
+    return toPublicUser(user, now());
+  }
+
+  async function requireAccount(userId: string): Promise<AuthUserRecord> {
+    const user = await store.getUserById(userId);
+    if (!user || !user.isActive) {
+      throw new AuthError('INVALID_CREDENTIALS', 'Аккаунт недоступен');
+    }
+    return user;
+  }
+
+  async function beginMfaEnrollment(input: { userId: string; currentPassword: string }): Promise<MfaEnrollment> {
+    const user = await requireAccount(input.userId);
+    if (user.isAnonymous || !user.passwordHash) {
+      throw new AuthError('VALIDATION_ERROR', 'Гостевому аккаунту второй фактор не назначается');
+    }
+    if (user.totpEnabledAt) {
+      throw new AuthError('VALIDATION_ERROR', 'Второй фактор уже включён: отключите его перед повторной настройкой');
+    }
+
+    const passwordOk = await passwordHasher.verify(input.currentPassword ?? '', user.passwordHash);
+    if (!passwordOk) {
+      audit({ type: 'MFA_ENROLLMENT_FAILED', userId: user.id });
+      throw new AuthError('INVALID_CREDENTIALS', 'Неверный пароль: настройка второго фактора отменена');
+    }
+
+    const secret = generateTotpSecret();
+    await store.saveUser({
+      ...user,
+      totpSecret: secret,
+      totpEnabledAt: null,
+      lastTotpCounter: null,
+      updatedAt: now(),
+    });
+
     return {
-      id: user.id,
-      email: user.isAnonymous ? null : user.email,
-      displayName: user.displayName,
-      role: user.role,
-      isAnonymous: user.isAnonymous,
-      isMfaVerified: user.isMfaVerified,
-      createdAt: user.createdAt,
+      secret,
+      otpauthUrl: buildOtpAuthUrl({ secret, account: user.email }),
     };
+  }
+
+  async function confirmMfaEnrollment(input: { userId: string; code: string }): Promise<MfaEnrollment> {
+    const user = await requireAccount(input.userId);
+    if (!user.totpSecret) {
+      throw new AuthError('VALIDATION_ERROR', 'Сначала запросите настройку второго фактора');
+    }
+
+    const timestamp = now();
+    const result = verifyTotpCode(user.totpSecret, input.code, { nowMs: timestamp });
+    if (!result.valid) {
+      audit({ type: 'MFA_VERIFICATION_FAILED', userId: user.id });
+      throw new AuthError('VALIDATION_ERROR', 'Код не подошёл. Проверьте время на устройстве и повторите');
+    }
+
+    const recoveryCodes = generateRecoveryCodes();
+    await store.saveUser({
+      ...user,
+      totpEnabledAt: timestamp,
+      lastTotpCounter: result.counter ?? null,
+      recoveryCodeHashes: recoveryCodes.map(hashRecoveryCode),
+      isMfaVerified: true,
+      mfaVerifiedUntil: timestamp + MFA_SESSION_TTL_MS,
+      updatedAt: timestamp,
+    });
+    audit({ type: 'MFA_ENABLED', userId: user.id });
+
+    return {
+      secret: user.totpSecret,
+      otpauthUrl: buildOtpAuthUrl({ secret: user.totpSecret, account: user.email }),
+      recoveryCodes,
+    };
+  }
+
+  async function verifyMfa(input: { userId: string; code: string }): Promise<{
+    verified: true;
+    verifiedUntil: number;
+    usedRecoveryCode: boolean;
+  }> {
+    const user = await requireAccount(input.userId);
+    if (!user.totpEnabledAt || !user.totpSecret) {
+      throw new AuthError('VALIDATION_ERROR', 'Второй фактор не включён для этого аккаунта');
+    }
+
+    const timestamp = now();
+    const totp = verifyTotpCode(user.totpSecret, input.code, {
+      nowMs: timestamp,
+      lastAcceptedCounter: user.lastTotpCounter ?? null,
+    });
+
+    let usedRecoveryCode = false;
+    let recoveryHashes = user.recoveryCodeHashes ?? [];
+
+    if (!totp.valid) {
+      const index = findRecoveryCodeIndex(recoveryHashes, input.code ?? '');
+      if (index === -1) {
+        audit({ type: 'MFA_VERIFICATION_FAILED', userId: user.id });
+        throw new AuthError('INVALID_CREDENTIALS', 'Неверный код подтверждения');
+      }
+      usedRecoveryCode = true;
+      recoveryHashes = recoveryHashes.filter((_, i) => i !== index);
+    }
+
+    const verifiedUntil = timestamp + MFA_SESSION_TTL_MS;
+    await store.saveUser({
+      ...user,
+      lastTotpCounter: totp.valid ? (totp.counter ?? user.lastTotpCounter ?? null) : user.lastTotpCounter ?? null,
+      recoveryCodeHashes: recoveryHashes,
+      isMfaVerified: true,
+      mfaVerifiedUntil: verifiedUntil,
+      updatedAt: timestamp,
+    });
+    audit({ type: 'MFA_VERIFIED', userId: user.id });
+
+    return { verified: true, verifiedUntil, usedRecoveryCode };
+  }
+
+  async function disableMfa(input: { userId: string; code: string }): Promise<PublicUser> {
+    const user = await requireAccount(input.userId);
+    if (!user.totpEnabledAt || !user.totpSecret) {
+      return toPublicUser(user, now());
+    }
+
+    const timestamp = now();
+    const totp = verifyTotpCode(user.totpSecret, input.code, { nowMs: timestamp });
+    const recoveryIndex = totp.valid ? -1 : findRecoveryCodeIndex(user.recoveryCodeHashes ?? [], input.code ?? '');
+    if (!totp.valid && recoveryIndex === -1) {
+      audit({ type: 'MFA_VERIFICATION_FAILED', userId: user.id });
+      throw new AuthError('INVALID_CREDENTIALS', 'Неверный код: второй фактор не отключён');
+    }
+
+    const updated = await store.saveUser({
+      ...user,
+      totpSecret: null,
+      totpEnabledAt: null,
+      lastTotpCounter: null,
+      recoveryCodeHashes: [],
+      isMfaVerified: false,
+      mfaVerifiedUntil: null,
+      updatedAt: timestamp,
+    });
+    audit({ type: 'MFA_DISABLED', userId: user.id });
+    return toPublicUser(updated, timestamp);
+  }
+
+  async function hasMfaEnabled(userId: string): Promise<boolean> {
+    const user = await store.getUserById(userId);
+    return Boolean(user?.totpEnabledAt);
   }
 
   async function requestPasswordReset(emailRaw: string): Promise<{ requested: true }> {
@@ -506,7 +718,7 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     await store.createPasswordReset(record);
 
     try {
-      await onPasswordResetToken?.(toPublicUser(user), raw);
+      await onPasswordResetToken?.(toPublicUser(user, now()), raw);
     } catch {
       // Delivery failures must not leak account existence either.
     }
@@ -552,6 +764,11 @@ export function createAuthService(deps: AuthServiceDeps): AuthService {
     resolveAccessToken,
     requestPasswordReset,
     resetPassword,
+    beginMfaEnrollment,
+    confirmMfaEnrollment,
+    verifyMfa,
+    disableMfa,
+    hasMfaEnabled,
   };
 }
 

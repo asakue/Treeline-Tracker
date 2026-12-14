@@ -13,6 +13,10 @@ import {
   ensureSession,
   getAuthorizationHeader,
   refreshSession as refreshServerSession,
+  beginMfaEnrollment as beginMfaEnrollmentOnServer,
+  confirmMfaEnrollment as confirmMfaEnrollmentOnServer,
+  disableMfaCode as disableMfaCodeOnServer,
+  verifyMfaCode as verifyMfaCodeOnServer,
   signInWithPassword,
   signOut as signOutOnServer,
   signUpWithPassword,
@@ -28,6 +32,8 @@ export interface AuthSession {
   isAnonymous: boolean;
   role: UserRole;
   isMfaVerified: boolean;
+  /** TOTP is enrolled for this account (independent of the per-session confirmation). */
+  mfaEnabled?: boolean;
   tokenExpiry: number;
   provider: 'anonymous' | 'google' | 'password';
 }
@@ -169,6 +175,7 @@ class RbacService {
       isAnonymous: user.isAnonymous,
       role: user.role,
       isMfaVerified: user.isMfaVerified,
+      mfaEnabled: user.mfaEnabled ?? false,
       tokenExpiry: Date.now() + 15 * 60 * 1000,
       provider: user.isAnonymous ? 'anonymous' : 'password',
     };
@@ -248,20 +255,56 @@ class RbacService {
     );
   }
 
-  public verifyMfa(code: string): boolean {
-    if (code.length === 6 && /^\d+$/.test(code)) {
-      this.currentSession = {
-        ...this.currentSession,
-        isMfaVerified: true,
-      };
+  /**
+   * Confirms the second factor **on the server**.
+   *
+   * The previous implementation accepted any six digits locally, which protected nothing: the flag
+   * lived in this object and privileged requests never consulted it. Now the code is checked against
+   * the account's TOTP secret (or a one-time recovery code) and the confirmation is applied to the
+   * returned session, so the UI shows the same truth the server enforces.
+   */
+  public async verifyMfa(code: string): Promise<boolean> {
+    try {
+      const result = await verifyMfaCodeOnServer(code.trim());
+      this.currentSession = { ...this.currentSession, isMfaVerified: true };
       this.persistSession();
       AuditLogger.log(
         'SECURITY',
-        `[MFA] Двухфакторная аутентификация TOTP успешно пройдена для роли ${this.currentSession.role}`
+        `[MFA] Второй фактор подтверждён на сервере для роли ${this.currentSession.role}` +
+          `${result.usedRecoveryCode ? ' (использован код восстановления)' : ''}`
       );
       return true;
+    } catch (error) {
+      AuditLogger.log(
+        'SECURITY',
+        `[MFA] Отказ в подтверждении второго фактора: ${error instanceof Error ? error.message : String(error)}`
+      );
+      return false;
     }
-    return false;
+  }
+
+  /** Starts TOTP enrollment; the shared secret and otpauth link come from the server. */
+  public async beginMfaEnrollment(currentPassword: string) {
+    return beginMfaEnrollmentOnServer(currentPassword);
+  }
+
+  /** Confirms enrollment; the returned recovery codes are shown exactly once. */
+  public async confirmMfaEnrollment(code: string): Promise<{ recoveryCodes: string[] }> {
+    const result = await confirmMfaEnrollmentOnServer(code.trim());
+    this.currentSession = { ...this.currentSession, isMfaVerified: true };
+    this.persistSession();
+    return result;
+  }
+
+  public async disableMfa(code: string): Promise<boolean> {
+    try {
+      await disableMfaCodeOnServer(code.trim());
+      this.currentSession = { ...this.currentSession, isMfaVerified: false };
+      this.persistSession();
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /** Ends the session on the server (revokes the refresh token) and clears local UI state. */

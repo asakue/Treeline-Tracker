@@ -51,26 +51,28 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
     }
   };
 
-  const handleVerifyMfa = () => {
-    if (!mfaCode.trim() || mfaCode.length < 6) {
+  const handleVerifyMfa = async () => {
+    const code = mfaCode.trim();
+    if (code.length < 6) {
       toast({
         title: 'Неверный код MFA',
-        description: 'Введите 6-значный проверочный код TOTP (например, 123456).',
+        description: 'Введите 6-значный код из приложения-аутентификатора.',
         variant: 'destructive',
       });
       return;
     }
-    const success = Rbac.verifyMfa(mfaCode);
+    // Verified server-side against the account secret (or a one-time recovery code).
+    const success = await Rbac.verifyMfa(code);
     if (success) {
       toast({
-        title: 'MFA подтверждено',
-        description: 'Двухфакторная аутентификация успешно пройдена.',
+        title: 'Второй фактор подтверждён',
+        description: 'Код принят сервером.',
       });
       setMfaCode('');
     } else {
       toast({
-        title: 'Ошибка проверки MFA',
-        description: 'Не удалось валидировать проверочный код.',
+        title: 'Код не подошёл',
+        description: 'Проверьте время на устройстве или используйте код восстановления.',
         variant: 'destructive',
       });
     }

@@ -17,6 +17,20 @@ export interface ServerSessionUser {
   role: UserRole;
   isAnonymous: boolean;
   isMfaVerified: boolean;
+  /** TOTP is enrolled for this account (the code is still required per session). */
+  mfaEnabled?: boolean;
+}
+
+export interface MfaEnrollmentResponse {
+  secret: string;
+  otpauthUrl: string;
+  recoveryCodes?: string[];
+}
+
+export interface MfaVerifyResponse {
+  verified: true;
+  verifiedUntil: number;
+  usedRecoveryCode: boolean;
 }
 
 export interface ServerSession {
@@ -259,4 +273,37 @@ export async function confirmPasswordReset(token: string, password: string): Pro
  */
 export function getAuthorizationHeader(): Record<string, string> {
   return accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+}
+
+/**
+ * Starts TOTP enrollment. The server asks for the current password so a stolen session alone cannot
+ * attach an attacker's authenticator to the account.
+ */
+export async function beginMfaEnrollment(currentPassword: string): Promise<MfaEnrollmentResponse> {
+  return authRequest<MfaEnrollmentResponse>('/mfa/enroll', {
+    method: 'POST',
+    body: JSON.stringify({ currentPassword }),
+  });
+}
+
+/** Confirms the first code; the response is the only time the recovery codes are readable. */
+export async function confirmMfaEnrollment(code: string): Promise<{ recoveryCodes: string[] }> {
+  const data = await authRequest<{ recoveryCodes: string[]; mfaEnabled: boolean }>('/mfa/confirm', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+  return { recoveryCodes: data.recoveryCodes ?? [] };
+}
+
+/** Verifies a TOTP or recovery code on the server and returns when the confirmation expires. */
+export async function verifyMfaCode(code: string): Promise<MfaVerifyResponse> {
+  return authRequest<MfaVerifyResponse>('/mfa/verify', {
+    method: 'POST',
+    body: JSON.stringify({ code }),
+  });
+}
+
+/** Turns the second factor off; a valid code is mandatory. */
+export async function disableMfaCode(code: string): Promise<void> {
+  await authRequest<unknown>('/mfa/disable', { method: 'POST', body: JSON.stringify({ code }) });
 }

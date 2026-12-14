@@ -1,5 +1,7 @@
 import type {Config} from 'tailwindcss';
-const {fontFamily} = require('tailwindcss/defaultTheme');
+// ESM import on purpose: newer Node versions load this .ts file as an ES module, where
+// `require` does not exist and Tailwind fails to compile the stylesheet.
+import {fontFamily} from 'tailwindcss/defaultTheme';
 
 export default {
   darkMode: ['class'],

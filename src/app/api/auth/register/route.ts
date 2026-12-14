@@ -1,6 +1,6 @@
 import { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { enforceRateLimit } from '@/core/security/api-security';
+import { enforceDurableRateLimit } from '@/core/security/api-security';
 import { getAuthService } from '@/infrastructure/auth/auth-runtime';
 import {
   authErrorResponse,
@@ -29,7 +29,8 @@ export async function POST(req: NextRequest) {
   const crossSite = requireSameSite(req);
   if (crossSite) return crossSite;
 
-  const rateLimited = enforceRateLimit(req, { limit: 5, windowMs: 60 * 1000 });
+  // Durable counter: a restart or a second worker must not reset the brake.
+  const rateLimited = await enforceDurableRateLimit(req, { limit: 5, windowMs: 60 * 1000 });
   if (rateLimited) return rateLimited;
 
   let body: unknown;

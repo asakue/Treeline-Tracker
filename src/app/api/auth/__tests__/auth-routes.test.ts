@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeAll, beforeEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { rateLimiter } from '@/core/security/api-security';
+import { getRateLimitStore, resetRateLimitStore } from '@/core/security/rate-limit-store';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -96,10 +97,12 @@ beforeAll(async () => {
   };
 });
 
-beforeEach(() => {
-  // Rate limiting is per IP+path with a 1-minute window; reset it so cases do not poison
-  // each other inside a single test file.
+beforeEach(async () => {
+  // Rate limiting is per IP+path with a 1-minute window; reset both limiters so cases do not
+  // poison each other inside a single test file (the durable one lives on disk).
   rateLimiter.reset();
+  resetRateLimitStore();
+  await getRateLimitStore().reset();
 });
 
 describe('POST /api/auth/register + GET /api/auth/session', () => {

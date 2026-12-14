@@ -21,6 +21,7 @@ import { Label } from '@/shared/ui/primitives/label';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 import { RoleCapabilitiesPanel } from './role-capabilities';
+import { MfaEnrollmentPanel } from './mfa-enrollment-panel';
 
 interface SessionSecurityCardProps {
   session: AuthSession;
@@ -35,31 +36,33 @@ export function SessionSecurityCard({ session, onLoggedOut }: SessionSecurityCar
 
   const permissions = ROLE_PERMISSIONS[session.role];
 
-  const handleVerifyTotp = (e: React.FormEvent) => {
+  const handleVerifyTotp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!totpCode.trim() || totpCode.trim().length !== 6) {
+    const code = totpCode.trim();
+    if (code.length < 6) {
       toast({
-        title: 'Неверный формат TOTP',
-        description: 'Введите 6-значный код (тестовый: 123456)',
+        title: 'Неверный формат кода',
+        description: 'Введите 6 цифр из приложения-аутентификатора.',
         variant: 'destructive',
       });
       return;
     }
 
     setIsVerifying(true);
-    const success = Rbac.verifyMfa(totpCode.trim());
+    // The code is checked against the account secret on the server, not in this browser.
+    const success = await Rbac.verifyMfa(code);
     setIsVerifying(false);
 
     if (success) {
       toast({
-        title: 'MFA подтверждён',
-        description: 'Двухфакторная аутентификация TOTP успешно пройдена.',
+        title: 'Второй фактор подтверждён',
+        description: 'Код принят сервером. Действительно для текущей сессии.',
       });
       setTotpCode('');
     } else {
       toast({
-        title: 'Ошибка проверки',
-        description: 'Неверный код (для теста используйте: 123456).',
+        title: 'Код не подошёл',
+        description: 'Проверьте время на устройстве или используйте код восстановления.',
         variant: 'destructive',
       });
     }
@@ -193,6 +196,12 @@ export function SessionSecurityCard({ session, onLoggedOut }: SessionSecurityCar
       <div className="p-3 rounded-md bg-card border border-border/70">
         <RoleCapabilitiesPanel compact />
       </div>
+
+      {/* Real TOTP enrollment: secret, confirmation, one-time recovery codes */}
+      <MfaEnrollmentPanel
+        mfaEnabled={Boolean(session.mfaEnabled)}
+        isVerified={session.isMfaVerified}
+      />
 
       {/* MFA Verification Form if required or unverified */}
       {(!session.isMfaVerified || permissions.requiresMfa) && (
