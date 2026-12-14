@@ -5,6 +5,8 @@ on:
     branches: [ main, develop ]
   pull_request:
     branches: [ main ]
+  # Manual runs are useful right after enabling Actions on an existing repository.
+  workflow_dispatch:
 
 env:
   # Deterministic, non-secret configuration for the test/build steps.
