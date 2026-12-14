@@ -61,18 +61,32 @@ jobs:
 
       # `deslop` enforces the layered architecture (core must not import infrastructure, no cycles).
       - name: Install deslop-please
+        # The installer downloads a release asset; a transient 5xx from the release host must not fail
+        # the pipeline (it did once with a 504). Retry, then fall back to re-running the installer.
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p "$HOME/.local/bin"
-          if curl -fsSL https://raw.githubusercontent.com/deterministic-machines/deslop-please/main/install.sh | sh; then
+
+          discover() {
             for candidate in "$HOME/.local/bin/deslop-please" "/usr/local/bin/deslop-please"; do
               if [ -x "$candidate" ]; then
                 echo "DESLOP_PLEASE_BIN=$candidate" >> "$GITHUB_ENV"
-                exit 0
+                return 0
               fi
             done
-          fi
-          echo "::error::Could not install deslop-please; the architecture gate cannot run."
+            return 1
+          }
+
+          for attempt in 1 2 3; do
+            if discover; then echo "deslop-please уже установлен"; exit 0; fi
+            echo "::group::install attempt $attempt"
+            curl --retry 5 --retry-delay 5 --retry-all-errors -fsSL               https://raw.githubusercontent.com/deterministic-machines/deslop-please/main/install.sh | sh || true
+            echo '::endgroup::'
+            if discover; then exit 0; fi
+            sleep $((attempt * 10))
+          done
+
+          echo "::error::Could not install deslop-please after 3 attempts; the architecture gate cannot run."
           exit 1
 
       - name: Architecture gate (deslop)
