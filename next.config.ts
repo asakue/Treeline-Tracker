@@ -1,7 +1,10 @@
 import type { NextConfig } from 'next';
 import path from 'path';
+import packageJson from './package.json';
 
 const nextConfig: NextConfig = {
+  // Version shown by /api/health; `npm_package_version` is not available in a serverless runtime.
+  env: { NEXT_PUBLIC_APP_VERSION: packageJson.version },
   transpilePackages: ['@treeline/lora-mesh'],
   // Argon2id ships as an optional native binary: keep it external so Next does not try to bundle it.
   // When it cannot be loaded, password hashing transparently falls back to scrypt.

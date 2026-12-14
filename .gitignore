@@ -82,3 +82,5 @@ mosquitto/passwd
 shots/
 .console.json
 .probe.js
+
+.vercel

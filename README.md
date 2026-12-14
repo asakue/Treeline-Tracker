@@ -248,12 +248,34 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 
 | Контур | Инструмент | Сьюты | Тесты | Статус |
 |---|---|---:|---:|---|
-| Frontend (`src/`) | Vitest + React Testing Library + JSDOM | 16 | 145 | `PASS` |
-| Backend (`backend/`) | Vitest + Supertest (Unit, REST API, WebSocket) | 18 | 124 | `PASS` |
-| LoRa Mesh (`packages/lora-mesh/`) | Vitest (Codecs, Protobuf, Routing, WebSerial FSM) | 4 | 47 | `PASS` |
-| End-to-End (`tests/e2e/`) | Standalone E2E Runner | 1 | 141 | `PASS` |
-| Архитектурный анализ | `deslop-please` (workspace + isolated `src/`) | 2 | 0 issues | `PASS` |
-| **Итого** | | **39** | **457 тестов** | **100% PASS** |
+| Контур | Инструмент | Тесты | Статус |
+|---|---|---:|---|
+| Приложение (`src/`) | Vitest + React Testing Library + JSDOM | 510 | `PASS` |
+| LoRa Mesh (`packages/lora-mesh/`) | Vitest (codecs, protobuf, MQTT-over-WebSocket, routing) | 48 | `PASS` |
+| End-to-End (`tests/e2e/`) | Standalone E2E Runner (собственный сервер) | 141 | `PASS` |
+| Архитектура | `deslop-please` (workspace + изолированный `src/`) | 0 issues | `PASS` |
+| Безопасность | `TruffleHog` + встроенный сканер секретов | 0 находок | `PASS` |
+
+---
+
+## Хостинг
+
+| Среда | Адрес | Хранилище |
+|---|---|---|
+| Production (Vercel) | https://treeline-tracker.vercel.app | `/tmp/treeline-data` — эфемерно (serverless) |
+| Локальная разработка | http://localhost:3000 | `.data-dev/` |
+| Постоянное хранилище (опция) | Railway / Render / Fly с volume — [docs/railway-deployment.md](./docs/railway-deployment.md) | том |
+
+Проверка живости: `GET /api/health` → `status: ok`, версия, проверки каталога данных, секрета и
+меш-шлюза. Переменные, заданные в Vercel: `AUTH_JWT_SECRET`, `TREELINE_DATA_DIR=/tmp/treeline-data`,
+`AUTH_ALLOW_ROLE_SELECTION=true` (демо-регистрация, в реальной эксплуатации выключается).
+
+Деплой: `vercel deploy --prod` или автоматически по пушу в `main` (репозиторий подключён через
+`vercel git connect`).
+
+⚠️ **Важно для публичной демо-среды:** первый зарегистрированный аккаунт получает роль `admin`
+(bootstrap), а данные живут в эфемерном `/tmp`. Не публикуйте реальные персональные данные; для
+постоянного хранения разверните контур с volume.
 
 ---
 

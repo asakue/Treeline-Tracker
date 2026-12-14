@@ -15,7 +15,7 @@ export const dynamic = 'force-dynamic';
  * configured and which build is running. Nothing here can be used to enumerate user data.
  */
 
-const VERSION = process.env.npm_package_version ?? '0.0.0';
+const VERSION = process.env.NEXT_PUBLIC_APP_VERSION ?? process.env.npm_package_version ?? '0.0.0';
 
 interface Check {
   name: string;
