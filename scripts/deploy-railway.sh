@@ -23,6 +23,10 @@ fail() { printf '\n\033[1;31m✗ %s\033[0m\n' "$1" >&2; exit 1; }
 
 railway() { npx -y @railway/cli@latest "$@"; }
 
+# Git Bash on Windows rewrites "/app/.data" into a Windows path before Railway sees it.
+# Fixed with MSYS_NO_PATHCONV=1, which is what made the volume mount fail on the first attempt.
+export MSYS_NO_PATHCONV=1
+
 say "Проверяю авторизацию Railway"
 railway whoami >/dev/null 2>&1 || fail "Нужен вход: npx @railway/cli login (или login --browserless и код из вывода)"
 

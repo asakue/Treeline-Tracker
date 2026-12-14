@@ -272,9 +272,10 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 
 | Среда | Адрес | Хранилище |
 |---|---|---|
+| **Прод (Railway + том)** | **https://treeline-tracker-production.up.railway.app** | том `/app/.data` — переживает рестарт |
 | Демо (Vercel) | https://treeline-tracker.vercel.app | `/tmp/treeline-data` — эфемерно (serverless) |
 | Локальная разработка | http://localhost:3000 | `.data-dev/` |
-| **Прод: VM / Railway с томом** | свой домен за Caddy (TLS) — [docs/ops/production-deploy-volume.md](./docs/ops/production-deploy-volume.md) | том `/app/.data` |
+| Свой сервер | домен за Caddy (TLS) — [docs/ops/production-deploy-volume.md](./docs/ops/production-deploy-volume.md) | том `/app/.data` |
 
 Прод-стек описан в `deploy/docker-compose.prod.yml` (приложение + том + Caddy + Mosquitto),
 Railway подхватывает `railway.json`; развернуть одной командой:

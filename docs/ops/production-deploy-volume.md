@@ -51,6 +51,21 @@ curl -fsS https://treeline.example.com/api/health | jq
 
 ## 3. Вариант B — Railway с томом
 
+**Развернуто:** https://treeline-tracker-production.up.railway.app (проект `treeline-tracker`, сервис
+`treeline-tracker`, том `treeline-tracker-volume` на `/app/.data`). Развернуть такой же стенд с нуля:
+`npx @railway/cli login && ./scripts/deploy-railway.sh`.
+
+Что выяснилось на первом живом деплое (учтено в образе и скрипте):
+
+| Симптом | Причина | Решение |
+|---|---|---|
+| `Railway: количествоMount path must start with a /` | Git Bash на Windows переписывает `/app/.data` в путь Windows | `MSYS_NO_PATHCONV=1` перед командами Railway |
+| `data-directory: not writable` после привязки тома | том монтируется root:root и перекрывает каталог из образа | `docker-entrypoint.sh` выдаёт каталог пользователю `nextjs` и сбрасывает права |
+| Сборка образа падала на `Can't resolve 'argon2'` | на Alpine npm молча пропускает нативную опциональную зависимость | база `node:22-bookworm-slim` + явная проверка `require('argon2')` при сборке |
+
+Проверка после деплоя: `/api/health` → `ok`, регистрация, `/api/account/export`, `railway restart`,
+повторный вход тем же аккаунтом (доказывает, что том работает).
+
 1. `railway init` → **Deploy from repo** `asakue/Treeline-Tracker`, builder — `Dockerfile`
    (уже описан в `railway.json`).
 2. В сервисе: **Settings → Volumes → Add volume**, mount path **`/app/.data`**.
