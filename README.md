@@ -277,7 +277,9 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 | **Прод: VM / Railway с томом** | свой домен за Caddy (TLS) — [docs/ops/production-deploy-volume.md](./docs/ops/production-deploy-volume.md) | том `/app/.data` |
 
 Прод-стек описан в `deploy/docker-compose.prod.yml` (приложение + том + Caddy + Mosquitto),
-Railway подхватывает `railway.json`. HTTPS обязателен: без защищённого origin браузер не даёт
+Railway подхватывает `railway.json`; развернуть одной командой:
+`npx @railway/cli login && ./scripts/deploy-railway.sh` (скрипт сам создаёт том, ставит переменные,
+публикует домен и проверяет `/api/health`). HTTPS обязателен: без защищённого origin браузер не даёт
 доступ к USB- и Bluetooth-рациям, поэтому прямые рации работают только на проде и на localhost.
 
 ### Рации: два пути в эфир
