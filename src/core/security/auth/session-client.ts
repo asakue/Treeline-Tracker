@@ -193,9 +193,24 @@ export function ensureSession(): Promise<ServerSession | null> {
   return readinessPromise;
 }
 
-/** Waits until the first session establishment attempt has finished (never rejects). */
+/**
+ * Waits until the first session establishment attempt has finished (never rejects).
+ *
+ * A cold page load has no session yet, so the first data request used to fire before the cookie
+ * session existed and came back as `401` (the UI then showed fallback data and refetched). Starting
+ * the readiness attempt here makes the ordering deterministic: whoever asks first, the request waits
+ * for the verified session instead of racing it.
+ */
 export function whenSessionReady(): Promise<unknown> {
+  if (!readinessPromise && typeof window !== 'undefined') {
+    return ensureSession().catch(() => null);
+  }
   return readinessPromise ? readinessPromise.catch(() => null) : Promise.resolve(null);
+}
+
+/** Drops the cached readiness result so the next request re-establishes the session (logout). */
+export function resetSessionReadiness(): void {
+  readinessPromise = null;
 }
 
 /** Reads the current identity from the server, refreshing once if the access token expired. */
@@ -222,6 +237,7 @@ export async function signOut(allDevices = false): Promise<void> {
     // Cookies may already be gone; local state is cleared by the caller regardless.
   } finally {
     rememberAccessToken(null);
+    readinessPromise = null;
   }
 }
 

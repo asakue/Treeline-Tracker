@@ -10,7 +10,7 @@ import { createMeshLink } from '../mesh-link';
 import { MeshCoreTransport } from '@/core/transport/meshcore-transport';
 import { demoMode } from '@/core/demo/demo-mode';
 import type { TransportPacket } from '@/core/transport/interfaces';
-import type { WebSocketLike } from '@treeline/lora-mesh';
+import type { ILoRaMeshTransport, WebSocketLike } from '@treeline/lora-mesh';
 
 const brokers: LoopbackBroker[] = [];
 const runtimes: MeshRuntime[] = [];
@@ -243,5 +243,134 @@ describe('MeshCoreTransport over the real link', () => {
 
     demoMode.setEnabled(false);
     await expect(transport.isAvailable()).resolves.toBe(false);
+  });
+});
+
+describe('direct radio link (USB / BLE)', () => {
+  function fakeRadio() {
+    const sent: unknown[] = [];
+    const packetHandlers = new Set<(packet: unknown) => void>();
+    let status: 'DISCONNECTED' | 'CONNECTING' | 'CONNECTED' | 'ERROR' = 'DISCONNECTED';
+    const transport = {
+      name: 'Fake Meshtastic radio',
+      transportType: 'serial' as const,
+      connect: async () => { status = 'CONNECTED'; },
+      disconnect: async () => { status = 'DISCONNECTED'; },
+      getStatus: () => status,
+      sendPacket: async (packet: unknown) => { sent.push(packet); return { success: true, latencyMs: 7 }; },
+      onPacket: (handler: (packet: unknown) => void) => { packetHandlers.add(handler); return () => packetHandlers.delete(handler); },
+      emit: (packet: unknown) => packetHandlers.forEach((h) => h(packet)),
+    };
+    return { transport, sent };
+  }
+
+  function packet(overrides: Partial<TransportPacket> = {}): TransportPacket {
+    const now = Date.now();
+    return { id: 'p-' + now, type: 'CHAT_MESSAGE', timestamp: now, createdAt: now, priority: 'NORMAL', payload: { text: 'ping' }, ...overrides };
+  }
+
+  it('connects a radio without any broker and reports it as the active link', async () => {
+    const radio = fakeRadio();
+    const runtime = new MeshRuntime({
+      config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' },
+      radioTransportFactory: () => radio.transport as unknown as ILoRaMeshTransport,
+      radioSupport: { serial: true, bluetooth: false, secureContext: true },
+    });
+    runtimes.push(runtime);
+
+    await expect(runtime.connectRadio('serial')).resolves.toBe(true);
+    const state = runtime.getState();
+    expect(state.connected).toBe(true);
+    expect(state.directRadio).toBe(true);
+    expect(state.link).toBe('serial');
+    expect(state.configured).toBe(true);
+    expect(state.lastError).toBeUndefined();
+  });
+
+  it('sends frames through the radio when it is the active link', async () => {
+    const radio = fakeRadio();
+    const runtime = new MeshRuntime({
+      config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' },
+      radioTransportFactory: () => radio.transport as unknown as ILoRaMeshTransport,
+      radioSupport: { serial: true, bluetooth: false, secureContext: true },
+    });
+    runtimes.push(runtime);
+    await runtime.connectRadio('serial');
+
+    const result = await runtime.send(packet({ payload: { text: 'нужен врач' } }));
+    expect(result.success).toBe(true);
+    expect(result.latencyMs).toBeGreaterThanOrEqual(0);
+    expect(radio.sent).toHaveLength(1);
+    const frame = radio.sent[0] as { decoded: { payload: Uint8Array } };
+    expect(JSON.parse(new TextDecoder().decode(frame.decoded.payload)).packet.payload.text).toBe('нужен врач');
+  });
+
+  it('delivers frames received by the radio to inbound listeners', async () => {
+    const radio = fakeRadio();
+    const runtime = new MeshRuntime({
+      config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' },
+      radioTransportFactory: () => radio.transport as unknown as ILoRaMeshTransport,
+      radioSupport: { serial: true, bluetooth: false, secureContext: true },
+    });
+    runtimes.push(runtime);
+    const received: TransportPacket[] = [];
+    runtime.onInbound((incoming) => received.push(incoming));
+    await runtime.connectRadio('serial');
+
+    const outbound = packet({ id: 'radio-in-1' });
+    radio.transport.emit({
+      from: 0x11223344,
+      to: 0xffffffff,
+      channel: 0,
+      id: 1,
+      hop_limit: 3,
+      want_ack: false,
+      decoded: { portnum: 1, payload: new TextEncoder().encode(JSON.stringify({ app: 'treeline', packet: outbound })) },
+    });
+
+    expect(received).toHaveLength(1);
+    expect(received[0].id).toBe('radio-in-1');
+  });
+
+  it('refuses to open a radio the browser cannot support and says why', async () => {
+    const runtime = new MeshRuntime({
+      config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' },
+      radioSupport: { serial: false, bluetooth: false, secureContext: false },
+    });
+    runtimes.push(runtime);
+
+    await expect(runtime.connectRadio('serial')).resolves.toBe(false);
+    const state = runtime.getState();
+    expect(state.connected).toBe(false);
+    expect(state.lastError).toMatch(/HTTPS/);
+  });
+
+  it('keeps the failure reason when the radio rejects the connection', async () => {
+    const runtime = new MeshRuntime({
+      config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' },
+      radioSupport: { serial: true, bluetooth: false, secureContext: true },
+      radioTransportFactory: () => ({
+        name: 'Broken radio',
+        transportType: 'serial' as const,
+        connect: async () => { throw new Error('WebSerial API is not supported in this runtime environment'); },
+        disconnect: async () => {},
+        getStatus: () => 'ERROR' as const,
+        sendPacket: async () => ({ success: false, error: 'nope' }),
+        onPacket: () => () => {},
+      } as unknown as ILoRaMeshTransport),
+    });
+    runtimes.push(runtime);
+
+    await expect(runtime.connectRadio('serial')).resolves.toBe(false);
+    expect(runtime.getState().lastError).toContain('Chrome');
+    expect(runtime.getState().link).toBeNull();
+  });
+
+  it('sending without any link fails with an actionable message', async () => {
+    const runtime = new MeshRuntime({ config: { url: '', topicPrefix: 'treeline', channelId: 'LongFast', gatewayId: '!0a0b0c0d' } });
+    runtimes.push(runtime);
+    const result = await runtime.send(packet());
+    expect(result.success).toBe(false);
+    expect(result.error).toBeTruthy();
   });
 });

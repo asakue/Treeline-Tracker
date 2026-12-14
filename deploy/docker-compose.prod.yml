@@ -1,0 +1,95 @@
+# ==============================================================================
+# Treeline Tracker — production stack for a VM or Railway with a persistent volume
+#
+#   cp deploy/.env.production.example deploy/.env && nano deploy/.env
+#   docker compose -f deploy/docker-compose.prod.yml up -d --build
+#
+# Why this shape:
+#  * one application replica — the JSON document store assumes a single writer;
+#  * a named volume on /app/.data — accounts, groups, routes and sessions survive restarts;
+#  * Caddy in front — WebSerial and Web Bluetooth (direct LoRa radio) are only available on a
+#    secure origin, so plain http:// breaks the radio link even on a LAN address;
+#  * Mosquitto with password auth — the optional shared gateway path for radios.
+# ==============================================================================
+
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    image: treeline-tracker:prod
+    restart: unless-stopped
+    depends_on:
+      mqtt:
+        condition: service_started
+    environment:
+      NODE_ENV: production
+      PORT: '3000'
+      HOSTNAME: '0.0.0.0'
+      TREELINE_DATA_DIR: /app/.data
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?set APP_PUBLIC_URL in deploy/.env}
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?set AUTH_JWT_SECRET (>= 32 chars) in deploy/.env}
+      AUTH_COOKIE_SECURE: 'true'
+      AUTH_ALLOW_ROLE_SELECTION: 'false'
+      AUTH_BOOTSTRAP_FIRST_ADMIN: 'true'
+      AUTH_RESET_DELIVERY: ${AUTH_RESET_DELIVERY:-none}
+      MAIL_API_KEY: ${MAIL_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-Treeline Tracker <no-reply@example.com>}
+      MAIL_API_URL: ${MAIL_API_URL:-}
+      CORS_ORIGINS: ${APP_PUBLIC_URL}
+      MESH_BROKER_WS_URL: ${MESH_BROKER_WS_URL:-}
+      MQTT_USERNAME: ${MQTT_USERNAME:-treeline}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-}
+      MQTT_TOPIC_PREFIX: treeline
+      MQTT_CHANNEL_ID: ${MQTT_CHANNEL_ID:-LongFast}
+      SAR_AI_MODE: ${SAR_AI_MODE:-simulated}
+      SAR_MODEL_ID: ${SAR_MODEL_ID:-gemini-2.5-flash}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - treeline_data:/app/.data
+    healthcheck:
+      test: ['CMD', 'node', '-e', "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 40s
+    networks: [treeline]
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [app]
+    ports:
+      - '80:80'
+      - '443:443'
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?set APP_DOMAIN in deploy/.env}
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in deploy/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [treeline]
+
+  mqtt:
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      - '127.0.0.1:1883:1883'
+      - '127.0.0.1:9001:9001'
+    volumes:
+      - ../mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ../mosquitto/acl:/mosquitto/config/acl:ro
+      - mosquitto_data:/mosquitto/data
+      - ./mosquitto-password:/mosquitto/config/passwordfile:ro
+    networks: [treeline]
+
+volumes:
+  treeline_data:
+  caddy_data:
+  caddy_config:
+  mosquitto_data:
+
+networks:
+  treeline:
+    driver: bridge

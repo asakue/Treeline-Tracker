@@ -18,6 +18,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createAuthService, type AuthService, type AuthAuditEvent } from '@/core/security/auth/auth-service';
 import { passwordHasher } from '@/core/security/auth/password';
+import {
+  buildResetLink,
+  readMailConfig,
+  renderResetLetter,
+  sendMail,
+  validateMailConfig,
+  type MailConfig,
+} from './mail-delivery';
 import { resolveDataDirectory } from '@/infrastructure/config/paths';
 import { FileAuthStore } from './file-auth-store';
 
@@ -91,19 +99,30 @@ function auditLogger(event: AuthAuditEvent): void {
 }
 
 function passwordResetDelivery(): (user: { email: string | null; id: string }, token: string) => void {
-  const mode = (process.env.AUTH_RESET_DELIVERY ?? (isProduction() ? 'none' : 'console')).trim();
+  const config = readMailConfig();
+  const effective: MailConfig =
+    config.provider === 'none' && !isProduction() ? { ...config, provider: 'console' } : config;
 
-  if (mode === 'console') {
-    return (user, token) => {
-      console.info(
-        `[auth] Токен восстановления пароля для ${user.email ?? user.id}: ${token} ` +
-          '(ссылка: /?reset_token=...). Доставка почтой не настроена: AUTH_RESET_DELIVERY=console)'
-      );
-    };
+  for (const problem of validateMailConfig(effective)) {
+    console.error(`[auth] ${problem}`);
   }
 
-  return () => {
-    console.warn('[auth] Запрос восстановления пароля проигнорирован: доставка почтой не настроена.');
+  return (user, token) => {
+    if (!user.email) {
+      console.warn('[auth] У аккаунта нет адреса почты: ссылку восстановления доставить некуда.');
+      return;
+    }
+
+    const link = buildResetLink(effective.appUrl, token);
+    const letter = renderResetLetter(link);
+
+    void sendMail(effective, { to: user.email, ...letter })
+      .then((result) => {
+        if (!result.sent) {
+          console.error(`[auth] Письмо о восстановлении не отправлено (${user.email}): ${result.error}`);
+        }
+      })
+      .catch((error) => console.error('[auth] Сбой отправки письма:', error));
   };
 }
 

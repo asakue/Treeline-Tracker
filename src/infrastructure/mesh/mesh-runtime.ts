@@ -17,12 +17,24 @@ import {
   PortNum,
   encodeMeshPacket,
   decodeMeshPacket,
+  type ILoRaMeshTransport,
   type MeshPacket,
   type MeshTransportStatus,
   type WebSocketLike,
 } from '@treeline/lora-mesh';
 import type { TransportPacket } from '@/core/transport/interfaces';
 import { MESH_URL_ENV, readMeshConfig, type MeshConfig } from './mesh-config';
+import {
+  RADIO_LABELS,
+  createRadioTransport,
+  describeRadioError,
+  detectRadioSupport,
+  type RadioKind,
+  type RadioSupport,
+} from './radio-link';
+
+/** Where the current frames actually travel: a broker gateway or a radio plugged into this machine. */
+export type MeshLinkKind = 'mqtt' | RadioKind;
 
 /** Prefix stored inside the mesh payload so foreign packets can be ignored safely. */
 const TREELINE_PAYLOAD_MARKER = 'treeline';
@@ -35,6 +47,14 @@ export interface MeshRuntimeState {
   brokerUrl?: string;
   topicPrefix?: string;
   channelId?: string;
+  /** Active path in use, or `null` when nothing is connected. */
+  link: MeshLinkKind | null;
+  /** True when this tab talks to a radio directly (no gateway involved). */
+  directRadio: boolean;
+  /** Human label of the connected radio, when one is connected. */
+  deviceLabel?: string;
+  /** Which direct-radio APIs this browser offers. */
+  radioSupport: RadioSupport;
 }
 
 export interface MeshSendResult {
@@ -52,6 +72,10 @@ export interface MeshRuntimeOptions {
   clientId?: string;
   /** Injectable HTTP client for the broker ticket (tests, or a custom transport). */
   fetcher?: typeof fetch;
+  /** Injectable radio transport factory: tests use it instead of the browser device pickers. */
+  radioTransportFactory?: (kind: RadioKind) => ILoRaMeshTransport;
+  /** Overrides `detectRadioSupport()` so a headless runtime can be told what it supports. */
+  radioSupport?: Partial<RadioSupport>;
 }
 
 export class MeshRuntime {
@@ -59,10 +83,14 @@ export class MeshRuntime {
   private readonly socketFactory?: (url: string) => WebSocketLike;
   private readonly clientId: string;
   private readonly fetcher?: typeof fetch;
+  private readonly radioTransportFactory?: (kind: RadioKind) => ILoRaMeshTransport;
+  private readonly radioSupportOverride?: Partial<RadioSupport>;
 
   private client: MqttWebSocketClient | null = null;
   private bridge: MqttBridgeTransport | null = null;
   private engine: LoRaMeshEngine | null = null;
+  private radio: ILoRaMeshTransport | null = null;
+  private link: MeshLinkKind | null = null;
 
   private connecting: Promise<boolean> | null = null;
   private lastError?: string;
@@ -76,27 +104,83 @@ export class MeshRuntime {
     this.socketFactory = options.socketFactory;
     this.clientId = options.clientId ?? `treeline-${Math.random().toString(36).slice(2, 10)}`;
     this.fetcher = options.fetcher;
+    this.radioTransportFactory = options.radioTransportFactory;
+    this.radioSupportOverride = options.radioSupport;
     this.status = this.config.url ? 'DISCONNECTED' : 'NOT_CONFIGURED';
   }
 
   public getState(): MeshRuntimeState {
+    const radioConnected = this.radio?.getStatus() === 'CONNECTED';
     return {
-      configured: this.config.url !== '',
-      connected: this.client?.getState() === 'CONNECTED',
-      status: this.status,
+      // A direct radio makes the runtime usable even when no broker is configured.
+      configured: this.config.url !== '' || this.radio !== null,
+      connected: this.link === 'mqtt' ? this.client?.getState() === 'CONNECTED' : radioConnected,
+      status: this.link && this.link !== 'mqtt' ? (this.radio?.getStatus() ?? this.status) : this.status,
       lastError: this.lastError,
       brokerUrl: this.config.url || undefined,
       topicPrefix: this.config.topicPrefix,
       channelId: this.config.channelId,
+      link: this.link,
+      directRadio: this.link !== null && this.link !== 'mqtt',
+      deviceLabel: this.link && this.link !== 'mqtt' ? RADIO_LABELS[this.link] : undefined,
+      radioSupport: { ...detectRadioSupport(), ...this.radioSupportOverride },
     };
   }
 
   public isConfigured(): boolean {
-    return this.config.url !== '';
+    return this.config.url !== '' || this.radio !== null;
   }
 
   public isConnected(): boolean {
+    if (this.link && this.link !== 'mqtt') return this.radio?.getStatus() === 'CONNECTED';
     return this.client?.getState() === 'CONNECTED';
+  }
+
+  /**
+   * Connects a radio plugged into this machine (USB serial or Bluetooth LE).
+   *
+   * The browser shows its device picker here, so this must be called from a user gesture. A radio
+   * connected this way carries frames itself: no gateway and no broker are required.
+   */
+  public async connectRadio(kind: RadioKind): Promise<boolean> {
+    const support = { ...detectRadioSupport(), ...this.radioSupportOverride };
+    if (!support[kind]) {
+      this.lastError = support.secureContext
+        ? `Браузер не поддерживает ${RADIO_LABELS[kind]}`
+        : 'Прямое подключение рации требует HTTPS (или localhost): браузер блокирует устройства на http://';
+      this.status = 'ERROR';
+      this.emit();
+      return false;
+    }
+
+    this.status = 'CONNECTING';
+    this.lastError = undefined;
+    this.emit();
+
+    try {
+      const transport = this.radioTransportFactory
+        ? this.radioTransportFactory(kind)
+        : createRadioTransport(kind);
+      await transport.connect();
+
+      const engine = new LoRaMeshEngine({ transports: [transport] });
+      this.unsubscribeEngine?.();
+      this.unsubscribeEngine = engine.onPacket((packet) => this.handleIncomingPacket(packet));
+
+      this.radio = transport;
+      this.engine = engine;
+      this.link = kind;
+      this.status = 'CONNECTED';
+      this.emit();
+      return true;
+    } catch (error) {
+      this.lastError = describeRadioError(error);
+      this.status = 'ERROR';
+      this.radio = null;
+      this.link = null;
+      this.emit();
+      return false;
+    }
   }
 
   public onStateChange(listener: StateListener): () => void {
@@ -164,6 +248,7 @@ export class MeshRuntime {
 
   /** Connects if configured and not connected yet. Returns whether the mesh is usable. */
   public async connect(): Promise<boolean> {
+    if (this.link && this.link !== 'mqtt') return this.isConnected();
     if (!this.isConfigured()) {
       // No public configuration: ask the server for a bridge ticket before giving up.
       await this.loadTicket();
@@ -225,6 +310,7 @@ export class MeshRuntime {
       this.client = client;
       this.bridge = bridge;
       this.engine = engine;
+      this.link = 'mqtt';
       this.status = 'CONNECTED';
       this.lastError = undefined;
       this.emit();
@@ -273,7 +359,8 @@ export class MeshRuntime {
     }
 
     const connected = await this.connect();
-    if (!connected || !this.bridge) {
+    const direct = this.link !== null && this.link !== 'mqtt' ? this.radio : null;
+    if (!connected || (!this.bridge && !direct)) {
       return { success: false, error: this.lastError ?? 'Не удалось подключиться к меш-шлюзу' };
     }
 
@@ -296,7 +383,9 @@ export class MeshRuntime {
     // Encoding up front surfaces codec errors instead of silently "succeeding".
     encodeMeshPacket(meshPacket);
 
-    const result = await this.bridge.sendPacket(meshPacket);
+    const result = direct
+      ? await direct.sendPacket(meshPacket)
+      : await this.bridge!.sendPacket(meshPacket);
     if (!result.success) {
       this.lastError = result.error ?? 'Не удалось передать пакет в эфир';
       this.status = 'ERROR';
@@ -325,12 +414,19 @@ export class MeshRuntime {
   public async disconnect(): Promise<void> {
     this.unsubscribeEngine?.();
     this.unsubscribeEngine = null;
+    try {
+      await this.radio?.disconnect();
+    } catch {
+      // The device may already be unplugged; the link is torn down either way.
+    }
     await this.bridge?.disconnect();
     await this.client?.end();
+    this.radio = null;
     this.client = null;
     this.bridge = null;
     this.engine = null;
-    this.status = this.isConfigured() ? 'DISCONNECTED' : 'NOT_CONFIGURED';
+    this.link = null;
+    this.status = this.config.url ? 'DISCONNECTED' : 'NOT_CONFIGURED';
     this.emit();
   }
 

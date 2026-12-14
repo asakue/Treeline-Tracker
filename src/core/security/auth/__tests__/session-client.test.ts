@@ -90,6 +90,50 @@ describe('Session client / Rbac integration', () => {
     expect(session.uid).toBe('anon-1');
   });
 
+  it('makes the first data request wait for the session instead of racing it to a 401', async () => {
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ success: true, data: { user: SESSION_USER } }, 200);
+      }
+      if (url.endsWith('/api/groups')) {
+        // A request that arrives without a verified session is exactly the bug this guards.
+        return jsonResponse({ success: true, data: { items: [], total: 0 } }, 200);
+      }
+      return jsonResponse({ success: false }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { whenSessionReady } = await import('@/core/security/auth/session-client');
+    await whenSessionReady();
+    expect(calls[0]).toContain('/api/auth/session');
+
+    // A second waiter reuses the same readiness result instead of opening a second session.
+    await whenSessionReady();
+    expect(calls.filter((url) => url.includes('/api/auth/session'))).toHaveLength(1);
+  });
+
+  it('re-establishes the session after logout, so the next user is not served a stale identity', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/api/auth/session')) {
+        return jsonResponse({ success: true, data: { user: SESSION_USER } }, 200);
+      }
+      if (url.endsWith('/api/auth/logout')) return jsonResponse({ success: true, data: { loggedOut: true } }, 200);
+      return jsonResponse({ success: false }, 404);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { whenSessionReady, signOut } = await import('@/core/security/auth/session-client');
+    await whenSessionReady();
+    await signOut();
+    await whenSessionReady();
+
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/api/auth/session'))).toHaveLength(2);
+  });
+
   it('sends only a real bearer token — never identity headers', async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
       String(input).endsWith('/api/auth/login')

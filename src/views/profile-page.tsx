@@ -51,6 +51,7 @@ import {
   SelectValue,
 } from '@/shared/ui/forms/select';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
+import { RadioLinkCard } from '@/features/mesh/ui/radio-link-card';
 import {
   Dialog,
   DialogContent,
@@ -961,6 +962,9 @@ export function ProfilePage({ profile, onUpdateProfile }: ProfilePageProps = {})
             <BatteryDeviceHealth />
             <PendingSyncQueue />
           </div>
+
+          {/* Real radio (USB/BLE) and MQTT gateway link */}
+          <RadioLinkCard />
         </TabsContent>
 
         {/* -------------------- TAB 2: БЕЗОПАСНОСТЬ -------------------- */}

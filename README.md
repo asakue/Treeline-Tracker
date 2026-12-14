@@ -2,9 +2,9 @@
 
 **Отказоустойчивая автономная геоинформационная и тактическая веб-платформа для горного туризма, экспедиций и поисково-спасательных операций (SAR)**
 
-[![Version](https://img.shields.io/badge/Version-0.9.0-blue?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-0.9.1-blue?style=flat-square)](#)
 [![Architecture](https://img.shields.io/badge/Architecture-Self--Hosted_PostGIS_+_WebSocket_+_LoRa-blue?style=flat-square)](#)
-[![Tests](https://img.shields.io/badge/Tests-651%20Passed%20(510%20Vitest%20%2B%20141%20E2E)-success?style=flat-square)](#)
+[![Tests](https://img.shields.io/badge/Tests-684%20Passed%20(543%20Vitest%20%2B%20141%20E2E)-success?style=flat-square)](#)
 [![Deslop](https://img.shields.io/badge/Deslop--Please-0%20Issues-brightgreen?style=flat-square)](#)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-blue?style=flat-square)](#)
 [![Next.js](https://img.shields.io/badge/Next.js-15.5.28-black?style=flat-square)](#)
@@ -250,7 +250,7 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 |---|---|---:|---:|---|
 | Контур | Инструмент | Тесты | Статус |
 |---|---|---:|---|
-| Приложение (`src/`) | Vitest + React Testing Library + JSDOM | 510 | `PASS` |
+| Приложение (`src/`) | Vitest + React Testing Library + JSDOM | 543 | `PASS` |
 | LoRa Mesh (`packages/lora-mesh/`) | Vitest (codecs, protobuf, MQTT-over-WebSocket, routing) | 48 | `PASS` |
 | End-to-End (`tests/e2e/`) | Standalone E2E Runner (собственный сервер) | 141 | `PASS` |
 | Архитектура | `deslop-please` (workspace + изолированный `src/`) | 0 issues | `PASS` |
@@ -262,9 +262,22 @@ PostgreSQL и MQTT-порт `1883` намеренно не публикуютс�
 
 | Среда | Адрес | Хранилище |
 |---|---|---|
-| Production (Vercel) | https://treeline-tracker.vercel.app | `/tmp/treeline-data` — эфемерно (serverless) |
+| Демо (Vercel) | https://treeline-tracker.vercel.app | `/tmp/treeline-data` — эфемерно (serverless) |
 | Локальная разработка | http://localhost:3000 | `.data-dev/` |
-| Постоянное хранилище (опция) | Railway / Render / Fly с volume — [docs/railway-deployment.md](./docs/railway-deployment.md) | том |
+| **Прод: VM / Railway с томом** | свой домен за Caddy (TLS) — [docs/ops/production-deploy-volume.md](./docs/ops/production-deploy-volume.md) | том `/app/.data` |
+
+Прод-стек описан в `deploy/docker-compose.prod.yml` (приложение + том + Caddy + Mosquitto),
+Railway подхватывает `railway.json`. HTTPS обязателен: без защищённого origin браузер не даёт
+доступ к USB- и Bluetooth-рациям, поэтому прямые рации работают только на проде и на localhost.
+
+### Рации: два пути в эфир
+
+| Путь | Что нужно | Где работает |
+|---|---|---|
+| Прямая рация (WebSerial / BLE) | Meshtastic-рация + Chrome/Edge + HTTPS | Профиль → «Канал связи» → «USB-рация» / «Bluetooth-рация» |
+| Шлюз MQTT | брокер + рация-шлюз + `MESH_BROKER_WS_URL` | Профиль → «Канал связи» → «Шлюз MQTT» |
+
+Кнопка «Тест канала» отправляет один кадр и показывает задержку — так видно, что канал живой.
 
 Проверка живости: `GET /api/health` → `status: ok`, версия, проверки каталога данных, секрета и
 меш-шлюза. Переменные, заданные в Vercel: `AUTH_JWT_SECRET`, `TREELINE_DATA_DIR=/tmp/treeline-data`,

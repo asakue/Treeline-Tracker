@@ -1,0 +1,35 @@
+# Treeline Tracker — TLS terminator.
+#
+# HTTPS is not cosmetic here: a browser only exposes navigator.serial and navigator.bluetooth on a
+# secure origin. Serving the app over plain http:// silently removes the "USB radio" and
+# "Bluetooth radio" buttons, so this proxy is part of the product, not just of the ops setup.
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	# WebSocket upgrade for the MQTT gateway path stays on the broker; the app itself is HTTP only.
+	reverse_proxy app:3000 {
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Real-IP {remote_host}
+		health_uri /api/health
+		health_interval 30s
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}
+
+# Plain HTTP is kept only to answer ACME challenges and to redirect people to HTTPS,
+# which is what makes the radio buttons appear.
+http://{$APP_DOMAIN} {
+	redir https://{host}{uri} permanent
+}

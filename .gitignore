@@ -84,3 +84,8 @@ shots/
 .probe.js
 
 .vercel
+
+# production secrets
+deploy/.env
+deploy/mosquitto-password
+backups/
