@@ -1,0 +1,15 @@
+# =============================================================================
+# Treeline Tracker — MQTT topic access control
+#
+# With an acl_file present, every topic that is not explicitly granted is denied.
+# Replace `treeline-mesh` with the value of MQTT_USERNAME used by
+# scripts/mosquitto-setup.sh when you rotate the bridge credentials.
+# =============================================================================
+
+# Service account used by the mesh bridge / backend relay.
+user treeline-mesh
+topic readwrite treeline/#
+
+# Per-user namespaces, if additional accounts are provisioned later
+# (a client authenticating as <name> may only touch treeline/<name>/...).
+pattern readwrite treeline/%u/#

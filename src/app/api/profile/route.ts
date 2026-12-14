@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ServerDbService } from '@/lib/server-db';
-import { enforceRateLimit, validateRequestBody, handleApiError, authenticateRequest, isSafeImageUrl } from '@/core/security/api-security';
+import { getServerDataStore } from '@/infrastructure/persistence/server-data-runtime';
+import { enforceRateLimit, validateRequestBody, handleApiError, isSafeImageUrl } from '@/core/security/api-security';
+import { authenticateRequest } from '@/infrastructure/auth/request-authenticator';
 import { PrivacyModeSchema } from '@/core/domain/schemas';
 import { z } from 'zod';
 
@@ -26,13 +27,13 @@ export async function GET(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 120, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
-  if (!auth.authenticated && auth.response) return auth.response;
+  const auth = await authenticateRequest(req);
+  if (!auth.authenticated) return auth.response;
 
   try {
     const { searchParams } = new URL(req.url);
     const requestedUserId = (searchParams.get('userId') || auth.user.uid || 'default_user').trim().slice(0, 100);
-    const profile = ServerDbService.getProfile(requestedUserId);
+    const profile = await getServerDataStore().getProfile(requestedUserId);
 
     const isOwner = auth.user.uid === requestedUserId || auth.user.uid === profile.userId;
     const hasElevatedPrivilege = auth.user.role === 'rescuer' || auth.user.role === 'admin';
@@ -62,8 +63,8 @@ export async function POST(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 60, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
-  if (!auth.authenticated && auth.response) return auth.response;
+  const auth = await authenticateRequest(req);
+  if (!auth.authenticated) return auth.response;
 
   try {
     const validation = await validateRequestBody(req, ProfileUpdateSchema);
@@ -90,7 +91,17 @@ export async function POST(req: NextRequest) {
       delete body.role;
     }
 
-    const profile = ServerDbService.updateProfile(targetUserId, body as any);
+    const profile = await getServerDataStore().updateProfile(targetUserId, {
+      displayName: body.displayName ?? body.name,
+      email: body.email,
+      phone: body.phone,
+      emergencyContact: body.emergencyContact,
+      experienceLevel: body.experienceLevel,
+      privacyMode: body.privacyMode,
+      bio: body.bio,
+      avatarUrl: body.avatarUrl ?? body.avatar,
+      publicKey: body.publicKey,
+    });
     return NextResponse.json({ success: true, data: profile });
   } catch (error) {
     return handleApiError(error, 400);

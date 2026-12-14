@@ -6,6 +6,11 @@ import { Button } from '@/shared/ui/primitives/button';
 import { Input } from '@/shared/ui/forms/input';
 import { Label } from '@/shared/ui/primitives/label';
 import { useToast } from '@/shared/ui/feedback/use-toast';
+import {
+  SessionError,
+  confirmPasswordReset,
+  requestPasswordReset,
+} from '@/core/security/auth/session-client';
 
 interface PasswordResetFormProps {
   onSuccess: () => void;
@@ -16,7 +21,7 @@ export function PasswordResetForm({ onSuccess, onSwitchToSignIn }: PasswordReset
   const { toast } = useToast();
   const [step, setStep] = useState<'request' | 'verify'>('request');
   const [email, setEmail] = useState('');
-  const [code, setCode] = useState('');
+  const [resetToken, setResetToken] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -32,27 +37,36 @@ export function PasswordResetForm({ onSuccess, onSwitchToSignIn }: PasswordReset
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      // Neutral by design: the server never reveals whether the account exists.
+      await requestPasswordReset(email.trim());
       setStep('verify');
       toast({
-        title: 'Код подтверждения отправлен',
-        description: `6-значный одноразовый код выслан на ${email}. Для теста используйте 123456`,
+        title: 'Запрос принят',
+        description: `Если аккаунт ${email.trim()} существует, инструкция по восстановлению отправлена.`,
       });
-    }, 600);
+    } catch (error) {
+      setErrorMsg(
+        error instanceof SessionError
+          ? error.message
+          : 'Не удалось отправить запрос восстановления'
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   const handleVerifyAndReset = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (code.trim() !== '123456' && code.trim().length !== 6) {
-      setErrorMsg('Неверный проверочный код. Тестовый код: 123456');
+    if (resetToken.trim().length < 10) {
+      setErrorMsg('Вставьте одноразовый токен восстановления');
       return;
     }
 
-    if (newPassword.length < 6) {
-      setErrorMsg('Пароль должен содержать от 6 символов');
+    if (newPassword.length < 8) {
+      setErrorMsg('Пароль должен содержать от 8 символов');
       return;
     }
 
@@ -62,14 +76,20 @@ export function PasswordResetForm({ onSuccess, onSwitchToSignIn }: PasswordReset
     }
 
     setIsLoading(true);
-    setTimeout(() => {
-      setIsLoading(false);
+    try {
+      await confirmPasswordReset(resetToken.trim(), newPassword);
       toast({
-        title: 'Пароль успешно изменен',
-        description: 'Используйте новый пароль для входа в систему',
+        title: 'Пароль успешно изменён',
+        description: 'Все прежние сессии завершены. Войдите с новым паролем.',
       });
       onSuccess();
-    }, 600);
+    } catch (error) {
+      setErrorMsg(
+        error instanceof SessionError ? error.message : 'Не удалось изменить пароль'
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
@@ -112,29 +132,33 @@ export function PasswordResetForm({ onSuccess, onSwitchToSignIn }: PasswordReset
             disabled={isLoading}
           >
             <KeyRound className="size-4" />
-            <span>{isLoading ? 'Генерация токена...' : 'Получить код сброса'}</span>
+            <span>{isLoading ? 'Отправка запроса...' : 'Запросить восстановление'}</span>
           </Button>
         </form>
       ) : (
         <form onSubmit={handleVerifyAndReset} className="space-y-3.5">
           <div className="p-2.5 rounded-md bg-accent/20 border border-border/50 text-xs text-muted-foreground">
-            Код отправлен на <span className="font-semibold text-foreground">{email}</span>
+            Если аккаунт <span className="font-semibold text-foreground">{email}</span> существует,
+            одноразовый токен восстановления уже сформирован.
           </div>
 
           <div className="space-y-1">
-            <Label htmlFor="reset-code" className="text-xs font-medium text-muted-foreground">
-              6-значный код подтверждения
+            <Label htmlFor="reset-token" className="text-xs font-medium text-muted-foreground">
+              Одноразовый токен восстановления
             </Label>
             <Input
-              id="reset-code"
-              placeholder="123456"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              className="h-9 text-center font-mono text-base tracking-widest bg-background border-border/70"
+              id="reset-token"
+              placeholder="Вставьте токен из письма"
+              value={resetToken}
+              onChange={(e) => setResetToken(e.target.value)}
+              className="h-9 font-mono text-xs bg-background border-border/70"
               disabled={isLoading}
               required
             />
+            <p className="text-[11px] text-muted-foreground">
+              Самоподдерживаемый режим без почтового шлюза: токен печатается в консоли сервера
+              (AUTH_RESET_DELIVERY=console).
+            </p>
           </div>
 
           <div className="space-y-1">

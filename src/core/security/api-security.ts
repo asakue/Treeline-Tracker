@@ -13,8 +13,6 @@ interface RateLimitRecord {
 }
 
 const MAX_RATE_LIMIT_ENTRIES = 10_000;
-const VALID_ROLES = ['hiker', 'guide', 'rescuer', 'admin'] as const;
-const SAFE_UID_PATTERN = /^[a-zA-Z0-9._:@-]{1,100}$/;
 
 // In-memory sliding window rate limiter with bounded memory eviction
 class ApiRateLimiter {
@@ -203,6 +201,21 @@ export async function validateRequestBody<T>(
  * Sanitizes and formats API error responses without leaking internal server details.
  */
 export function handleApiError(error: unknown, status = 500): NextResponse {
+  // Domain errors carry their own HTTP status and a user-facing message
+  // (ServerDataError: 404 NOT_FOUND, 409 VERSION_CONFLICT, 400 VALIDATION_ERROR, …).
+  const domain = error as { status?: unknown; code?: unknown } | null;
+  const domainStatus = typeof domain?.status === 'number' ? domain.status : undefined;
+  if (domainStatus !== undefined && domainStatus >= 400 && domainStatus < 500) {
+    return NextResponse.json(
+      {
+        success: false,
+        error: error instanceof Error ? error.message : 'Неверный запрос',
+        ...(typeof domain?.code === 'string' ? { code: domain.code } : {}),
+      },
+      { status: domainStatus }
+    );
+  }
+
   console.error('[API Security] Request error:', error);
 
   let message = 'Внутренняя ошибка сервера';
@@ -221,146 +234,9 @@ export function handleApiError(error: unknown, status = 500): NextResponse {
   );
 }
 
-export type ValidRole = (typeof VALID_ROLES)[number];
-
-export interface AuthUser {
-  uid: string;
-  role: ValidRole;
-  displayName?: string;
-  isMfaVerified?: boolean;
-  isAuthenticated?: boolean;
-}
-
-export interface AuthResult {
-  authenticated: boolean;
-  user: AuthUser;
-  response?: NextResponse;
-}
-
-function sanitizeUid(raw?: unknown): string | null {
-  if (typeof raw !== 'string') return null;
-  const cleaned = raw.trim();
-  if (!SAFE_UID_PATTERN.test(cleaned)) return null;
-  return cleaned;
-}
-
-function parseValidRole(raw?: unknown): ValidRole {
-  if (typeof raw === 'string' && (VALID_ROLES as readonly string[]).includes(raw)) {
-    return raw as ValidRole;
-  }
-  return 'hiker';
-}
-
 /**
- * Authenticates request based on Bearer session token or validated session headers.
+ * Session verification lives in `@/infrastructure/auth/request-authenticator`
+ * (verified HS256 tokens only: Bearer header or HttpOnly session cookie).
+ * This module intentionally keeps no identity logic: header- and base64-based
+ * "authentication" is gone.
  */
-export function authenticateRequest(
-  req: NextRequest,
-  options?: {
-    requiredRole?: ValidRole[] | ValidRole;
-    allowAnonymous?: boolean;
-  }
-): AuthResult {
-  const authHeader = req.headers.get('authorization');
-  const userIdHeader = req.headers.get('x-user-id');
-  const userRoleHeader = req.headers.get('x-user-role');
-
-  let user: AuthUser | null = null;
-
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7).trim();
-    if (token.length > 0 && token.length <= 4096) {
-      try {
-        let jsonStr = '';
-        if (typeof Buffer !== 'undefined') {
-          jsonStr = Buffer.from(token, 'base64').toString('utf-8');
-        } else {
-          const binary = atob(token);
-          const bytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) {
-            bytes[i] = binary.charCodeAt(i);
-          }
-          jsonStr = new TextDecoder().decode(bytes);
-        }
-        const parsed = JSON.parse(jsonStr);
-        const safeUid = sanitizeUid(parsed?.uid);
-        if (safeUid) {
-          user = {
-            uid: safeUid,
-            role: parseValidRole(parsed.role),
-            displayName:
-              typeof parsed.displayName === 'string'
-                ? parsed.displayName.replace(/[\x00-\x1F\x7F]/g, '').slice(0, 80)
-                : undefined,
-            isMfaVerified: Boolean(parsed.isMfaVerified),
-            isAuthenticated: true,
-          };
-        }
-      } catch {
-        const safeUid = sanitizeUid(token);
-        if (safeUid) {
-          user = {
-            uid: safeUid,
-            // Never escalate privilege on malformed Bearer token fallback
-            role: 'hiker',
-            isAuthenticated: true,
-          };
-        }
-      }
-    }
-  } else if (userIdHeader) {
-    const safeUid = sanitizeUid(userIdHeader);
-    if (safeUid) {
-      // Only allow non-privileged roles via raw header without Bearer session
-      const requestedRole = parseValidRole(userRoleHeader);
-      const effectiveRole: ValidRole = requestedRole === 'admin' ? 'hiker' : requestedRole;
-      user = {
-        uid: safeUid,
-        role: effectiveRole,
-        isAuthenticated: true,
-      };
-    }
-  }
-
-  // Fallback for anonymous read-only access
-  if (!user) {
-    if (options?.allowAnonymous !== false) {
-      user = {
-        uid: 'anonymous-hiker',
-        role: 'hiker',
-        isAuthenticated: false,
-      };
-    } else {
-      return {
-        authenticated: false,
-        user: { uid: '', role: 'hiker', isAuthenticated: false },
-        response: NextResponse.json(
-          { success: false, error: 'Требуется аутентификация', code: 'UNAUTHORIZED' },
-          { status: 401 }
-        ),
-      };
-    }
-  }
-
-  if (options?.requiredRole) {
-    const required = Array.isArray(options.requiredRole)
-      ? options.requiredRole
-      : [options.requiredRole];
-    if (!required.includes(user.role)) {
-      return {
-        authenticated: false,
-        user,
-        response: NextResponse.json(
-          {
-            success: false,
-            error: `Недостаточно прав доступа для роли "${user.role}"`,
-            code: 'FORBIDDEN',
-          },
-          { status: 403 }
-        ),
-      };
-    }
-  }
-
-  return { authenticated: true, user };
-}

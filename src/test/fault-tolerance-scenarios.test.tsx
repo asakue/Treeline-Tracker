@@ -10,11 +10,15 @@ import { LocalStorageRouteRepository } from '@/core/repositories/local-storage-r
 import { LocalStorageLocationRepository } from '@/core/repositories/local-storage-location-repository';
 import { LocalStorageEmergencyRepository } from '@/core/repositories/local-storage-emergency-repository';
 import { ViewErrorBoundary } from '@/shared/ui/feedback/view-error-boundary';
+import { demoMode } from '@/core/demo/demo-mode';
 
 describe('Fault Tolerance & Resilience Across User Scenarios', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     localStorage.clear();
+    // The mesh failover path uses the demo radio; real delivery requires a configured broker.
+    demoMode.setEnabled(true);
+    void TransportManager.refreshMeshAvailability();
     resilientStorage.resetMemoryFallback();
     TransportManager.clearQueue();
     ChaosSimulator.updateConfig({

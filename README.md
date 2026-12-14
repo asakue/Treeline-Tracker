@@ -2,9 +2,9 @@
 
 **Отказоустойчивая автономная геоинформационная и тактическая веб-платформа для горного туризма, экспедиций и поисково-спасательных операций (SAR)**
 
-[![Version](https://img.shields.io/badge/Version-0.6.0-blue?style=flat-square)](#)
+[![Version](https://img.shields.io/badge/Version-0.9.0-blue?style=flat-square)](#)
 [![Architecture](https://img.shields.io/badge/Architecture-Self--Hosted_PostGIS_+_WebSocket_+_LoRa-blue?style=flat-square)](#)
-[![Tests](https://img.shields.io/badge/Tests-457%20Passed%20(100%25)-success?style=flat-square)](#)
+[![Tests](https://img.shields.io/badge/Tests-651%20Passed%20(510%20Vitest%20%2B%20141%20E2E)-success?style=flat-square)](#)
 [![Deslop](https://img.shields.io/badge/Deslop--Please-0%20Issues-brightgreen?style=flat-square)](#)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.x_Strict-blue?style=flat-square)](#)
 [![Next.js](https://img.shields.io/badge/Next.js-15.5.28-black?style=flat-square)](#)
@@ -18,6 +18,24 @@
 **Treeline Tracker** — защищенная полнофункциональная модульная веб-платформа для навигации, координации туристических и спасательных групп в труднодоступных горных районах при нестабильном или полностью отсутствующем интернет-соединении.
 
 Система построена по принципу **Offline-First & Zero-Trust (Self-Hosted Stack)** и не зависит от проприетарных облачных БД (Cloud Firestore / Firebase полностью удалены, см. `ADR-012`). Архитектура объединяет клиентское Next.js-приложение (Feature-Sliced Design), независимый Express REST/WebSocket-бэкенд на **PostgreSQL 16 + PostGIS 3.4** (Drizzle ORM), MQTT-брокер **Eclipse Mosquitto**, изоморфный радио-пакет **`@treeline/lora-mesh`** (Meshtastic / MeshCore по WebSerial, Web Bluetooth и MQTT) и ИИ-модуль поиска пропавших на базе **Google Genkit + Gemini 2.5 Flash**.
+
+> **Роли и интерфейс (v0.9.0):** матрица прав живёт в одном модуле (`src/core/security/permissions.ts`) и используется интерфейсом, документацией и тестами (`docs/02-requirements/rbac-matrix.md`). Экраны и действия закрыты для ролей, которые не имеют прав; недоступный раздел объясняет причину. Клиентское «переключение роли» удалено — роль назначает только сервер (`ADR-021`).
+
+> **Границы и эксплуатация (v0.8.0):** два серверных контура разведены явно (`ADR-020`): Next.js — прикладные данные и сессии, `backend/` (`/api/v1`) — realtime-сервис. Появились `GET /api/health` (readiness без секретов), `GET /api/mesh/ticket` (учётные данные брокера только для аутентифицированной сессии, `no-store`), ограниченный и отредактированный аудит-журнал, а CI теперь запускает `deslop`, типизацию `backend/` и E2E, а утечка секретов ломает сборку.
+
+> **Меш-канал (v0.7.0):** LoRa-меш работает через MQTT-over-WebSocket (`NEXT_PUBLIC_TREELINE_MESH_WS_URL`, Mosquitto на `:9001`): свой MQTT-клиент без зависимостей, protobuf-конверт `{ app: "treeline", packet }`, автопереподключение. Без настроенного шлюза канал честно недоступен, а не «симулирует успех». ИИ-планировщик поиска остаётся демонстрационным и помечает ответ `meta.mode = "simulated"` — см. `ADR-019`.
+
+> **Демо-набор (v0.6.6):** «тестовые» данные аналитики больше не пишутся в хранилище — они приходят из `core/demo`, помечены `simulated` и живут только в памяти, пока включён демо-режим — см. `ADR-018`.
+
+> **Координаты (v0.6.5):** позиция участника хранится числами (`latitude`/`longitude`), а строка `coords` — только подпись, выводимая из них. Старые записи мигрируют автоматически при чтении, сервер отвергает неполные и выходящие за диапазон координаты — см. `ADR-017`.
+
+> **Демо-данные (v0.6.4):** синтетические участники больше не выдаются за живую телеметрию. Демо-режим выключен по умолчанию, включается кнопкой в статус-баре, показывает постоянный баннер и помечает все записи как `simulated`; сервер отклоняет сохранение таких записей — см. `ADR-016`.
+
+> **Инфраструктура (v0.6.3):** секреты больше не имеют значений по умолчанию. `docker compose` без заполненного `.env` падает с подсказкой, PostgreSQL не публикуется на хост, Mosquitto требует пароль и ACL (`scripts/mosquitto-setup.sh`), CORS работает по allowlist, а rate limiting нельзя отключить клиентским заголовком — см. `ADR-015`.
+
+> **Хранилище (v0.6.2):** серверное состояние (`/api/groups`, `/api/routes`, `/api/locations`, `/api/emergency`, `/api/profile`) больше не живёт в памяти процесса: атомарный JSON-документ под `TREELINE_DATA_DIR`, пагинация с `meta`, оптимистическая блокировка версий (`409`) — см. `ADR-014`.
+
+> **Безопасность (v0.6.1):** контур аутентификации Next.js переработан по `ADR-013`. Устранены обходы RBAC через `Authorization` с base64-JSON и заголовки `x-user-id` / `x-user-role`, а также подмена отправителя SOS (`docs/00-audit/audit-v0.6.0-findings.md`). Остальные открытые дефекты аудита (in-memory REST-хранилище, два параллельных бэкенда, детерминированные демо-данные) перечислены в том же отчёте.
 
 > **Важное предупреждение (Safety Disclaimer):** Проект является инженерно-исследовательской платформой и программным прототипом. В реальных чрезвычайных ситуациях, угрожающих жизни, используйте сертифицированное спутниковое или радиооборудование (COSPAS-SARSAT, Garmin inReach, радиостанции VHF/UHF) и звоните в службы экстренной помощи (112 / МЧС).
 
@@ -34,7 +52,7 @@
 ### 2. Сквозное шифрование (E2EE), приватность и RBAC
 - **Криптография Zero-Knowledge:** сквозное шифрование телеметрии и сообщений группового чата алгоритмом **AES-256-GCM AEAD** (Web Crypto API) с цифровой подписью **Ed25519** и защитой от атак повтора (`ReplayProtection`: 10-минутное скользящее окно + монотонный `sequenceNumber`).
 - **Управление приватностью координат:** режимы `NORMAL`, `REDUCED` (огрубление через Base32 Geohash), `STEALTH` и безусловный аварийный байпас `EMERGENCY` при активации SOS.
-- **Серверная аутентификация и RBAC:** пароли хешируются **Argon2id**, сессии защищены **JWT** (Access 15 мин + Refresh 7 дней с ротацией и отзывом семейства токенов при повторном использовании в таблице `user_tokens`). Иерархия ролей: `hiker < guide < rescuer < admin` с опциональной двухфакторной верификацией (TOTP).
+- **Серверная аутентификация и RBAC (оба контура):** пароли хешируются **Argon2id** (scrypt fallback), сессии защищены **JWT** (Access 15 мин + Refresh с ротацией и отзывом семейства токенов при повторном использовании). Next.js-контур (`/api/auth/*`) хранит токены только в `HttpOnly` cookie, проверяет подпись HS256 на каждом запросе, блокирует CSRF и аккаунт после 5 неудачных попыток входа; Express-контур — `user_tokens` в PostgreSQL (`ADR-013`). Иерархия ролей `hiker < guide < rescuer < admin` проверяется сервером, привилегированные роли не назначаются самостоятельно.
 - **Строгая клиентская и серверная валидация:** Zod-схемы на всех API-эндпоинтах и строгая клиентская валидация профиля (email и международные номера телефонов в модальном окне `src/views/profile-page.tsx`).
 
 ### 3. Отказоустойчивый транспорт, Store-and-Forward и LoRa Mesh
@@ -117,7 +135,7 @@ treeline-tracker/
 │   ├── shared/                        # Переиспользуемые UI-примитивы, хуки, утилиты
 │   ├── views/                         # Страницы и ViewRegistry (src/views/navigation/)
 │   └── test/                          # Интеграционные и UI-тесты фронтенда
-├── backend/                           # Self-Hosted Backend (@treeline/backend)
+├── backend/                           # Self-Hosted Backend (workspace: treeline-backend)
 │   ├── schema.sql                     # Полный SQL DDL (PostgreSQL 16 + PostGIS 3.4)
 │   ├── src/
 │   │   ├── api/routes/                # Единая точка монтирования REST API v1
@@ -138,7 +156,7 @@ treeline-tracker/
 │       └── __tests__/                 # Тесты кодеков, FSM и маршрутизации
 ├── tests/e2e/                         # Standalone E2E runner (141 сценарий)
 ├── docs/                              # Полная инженерная документация и UML-диаграммы
-├── infra/mosquitto/                   # Конфигурация MQTT-брокера Mosquitto
+├── mosquitto/                         # mosquitto.conf + ACL (анонимный доступ запрещён)
 ├── docker-compose.yml                 # Оркестрация 4 сервисов (DB, MQTT, Backend, Frontend)
 └── package.json                       # Workspace-скрипты и зависимости
 ```
@@ -171,32 +189,42 @@ treeline-tracker/
 # 1. Установка зависимостей всех рабочих пространств
 npm install
 
-# 2. Создание файла окружения из шаблона
+# 2. Создание файла окружения и заполнение обязательных секретов
+#    (POSTGRES_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET, AUTH_JWT_SECRET, CORS_ORIGINS, MQTT_PASSWORD)
 cp .env.example .env
 
-# 3. Запуск инфраструктуры (PostgreSQL + PostGIS и Mosquitto)
-docker compose up -d postgres mosquitto
+# 3. Учётные данные MQTT: брокер не стартует с анонимным доступом
+MQTT_USERNAME=treeline-mesh MQTT_PASSWORD='<strong-password>' sh scripts/mosquitto-setup.sh
 
-# 4. Запуск backend-сервера (порт 4000) в отдельном терминале
-npm --workspace=@treeline/backend run dev
+# 4. Запуск инфраструктуры (PostgreSQL + PostGIS и Mosquitto)
+docker compose up -d postgres mqtt-broker
 
-# 5. Запуск frontend-приложения (порт 3000)
+# 5. Запуск backend-сервера (порт 4000) в отдельном терминале
+npm run dev --workspace=treeline-backend
+
+# 6. Запуск frontend-приложения (порт 3000)
 npm run dev
 ```
 
 ### 2. Полный запуск через Docker Compose
 
 ```bash
-cp .env.example .env
+cp .env.example .env          # заполните все обязательные секреты
+MQTT_USERNAME=treeline-mesh MQTT_PASSWORD='<strong-password>' sh scripts/mosquitto-setup.sh
 docker compose up --build -d
 ```
+
+> Без заполненного `.env` (и без `mosquitto/passwd`) запуск намеренно завершается ошибкой
+> с подсказкой — см. `ADR-015`.
 
 Сервисы будут доступны по адресам:
 - Frontend: `http://localhost:3000`
 - Backend REST API v1: `http://localhost:4000/api/v1` (Health: `http://localhost:4000/health`)
 - Backend WebSocket: `ws://localhost:4000/ws`
-- PostgreSQL + PostGIS: `localhost:5432`
-- Mosquitto MQTT / WS: `localhost:1883` / `ws://localhost:9001`
+- Mosquitto MQTT over WebSockets: `ws://127.0.0.1:9001` (требует логин/пароль; TLS — через reverse proxy)
+
+PostgreSQL и MQTT-порт `1883` намеренно не публикуются на хост: доступ изнутри сети compose,
+например `docker compose exec postgres psql -U treeline -d treeline_tracker`.
 
 ---
 
@@ -240,6 +268,8 @@ docker compose up --build -d
 - [Транспорт, отказоустойчивость и LoRa Mesh (`@treeline/lora-mesh`)](./docs/03-architecture/communication.md)
 - [Потоки данных и UML Sequence-диаграммы](./docs/03-architecture/data-flow.md)
 - [Криптография E2EE, идентичность и RBAC](./docs/04-security/encryption.md)
+- [Матрица ролей и прав (RBAC)](./docs/02-requirements/rbac-matrix.md)
+- [ADR-021: ролевой интерфейс](./docs/03-architecture/adr/ADR-021-rbac-interface.md)
 - [Функциональные и нефункциональные требования](./docs/02-requirements/functional.md)
 - [Развертывание на Railway и в Docker](./docs/railway-deployment.md)
 - [Журнал изменений (CHANGELOG)](./CHANGELOG.md)

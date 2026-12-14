@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ServerDbService } from '@/lib/server-db';
-import { enforceRateLimit, validateRequestBody, handleApiError, authenticateRequest } from '@/core/security/api-security';
+import { getServerDataStore } from '@/infrastructure/persistence/server-data-runtime';
+import { enforceRateLimit, validateRequestBody, handleApiError } from '@/core/security/api-security';
+import { authenticateRequest } from '@/infrastructure/auth/request-authenticator';
 import { SecurePacketSchema } from '@/core/domain/schemas';
 import { SecurePacketService } from '@/core/security/secure-packet-service';
 import { CryptoService } from '@/core/security/crypto-service';
@@ -14,8 +15,10 @@ const ResolveEmergencySchema = z.object({
 
 const CreateEmergencySchema = z.object({
   action: z.literal('create').optional(),
-  senderId: z.string().min(1),
-  senderName: z.string().min(1),
+  /** Optional and verification-only: the sender identity always comes from the session. */
+  senderId: z.string().min(1).optional(),
+  /** Optional display label; defaults to the session display name server-side. */
+  senderName: z.string().min(1).optional(),
   location: z.object({
     latitude: z.number().min(-90).max(90),
     longitude: z.number().min(-180).max(180),
@@ -34,22 +37,36 @@ export async function GET(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 120, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
-  if (!auth.authenticated && auth.response) return auth.response;
+  const auth = await authenticateRequest(req);
+  if (!auth.authenticated) return auth.response;
 
   try {
-    const emergencies = ServerDbService.getEmergencies();
+    const { searchParams } = new URL(req.url);
+    const limit = Number.parseInt(searchParams.get('limit') ?? '', 10);
+    const offset = Number.parseInt(searchParams.get('offset') ?? '', 10);
+    const page = await getServerDataStore().listEmergencies({
+      limit: Number.isFinite(limit) ? limit : undefined,
+      offset: Number.isFinite(offset) ? offset : undefined,
+    });
 
     // Rescuers, operators and admins have sector-wide read access
     if (auth.user.role === 'rescuer' || auth.user.role === 'admin') {
-      return NextResponse.json({ success: true, data: emergencies });
+      return NextResponse.json({
+        success: true,
+        data: page.items,
+        meta: { total: page.total, limit: page.limit, offset: page.offset, hasMore: page.hasMore },
+      });
     }
 
     // Hikers can view active emergencies in their sector or events reported by themselves
-    const filtered = emergencies.filter(
+    const filtered = page.items.filter(
       (e) => e.senderId === auth.user.uid || e.status === 'ACTIVE'
     );
-    return NextResponse.json({ success: true, data: filtered });
+    return NextResponse.json({
+      success: true,
+      data: filtered,
+      meta: { total: filtered.length, limit: page.limit, offset: page.offset, hasMore: page.hasMore },
+    });
   } catch (error) {
     return handleApiError(error, 500);
   }
@@ -60,8 +77,8 @@ export async function POST(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 300, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
-  if (!auth.authenticated && auth.response) return auth.response;
+  const auth = await authenticateRequest(req);
+  if (!auth.authenticated) return auth.response;
 
   try {
     const validation = await validateRequestBody(req, EmergencyPostSchema);
@@ -71,7 +88,8 @@ export async function POST(req: NextRequest) {
 
     const body = validation.data;
     if ('action' in body && body.action === 'resolve') {
-      const existing = ServerDbService.getEmergencies().find((e) => e.id === body.id);
+      const store = getServerDataStore();
+      const existing = await store.getEmergency(body.id);
       if (!existing) {
         return NextResponse.json({ success: false, error: 'Событие SOS не найдено' }, { status: 404 });
       }
@@ -87,44 +105,55 @@ export async function POST(req: NextRequest) {
       }
 
       const resolverName = isRescuer ? `Спасатель (${auth.user.displayName || auth.user.uid})` : body.resolvedBy || 'Диспетчер';
-      const resolved = ServerDbService.resolveEmergency(body.id, resolverName);
+      const resolved = await store.resolveEmergency(body.id, resolverName);
       return NextResponse.json({ success: true, data: resolved });
     }
 
     const createPayload = body as z.infer<typeof CreateEmergencySchema>;
 
-    // If SecurePacket cryptographic envelope is attached, verify Ed25519 signature
+    // A signed SecurePacket, when attached, must verify. An unparsable envelope is rejected
+    // instead of being silently skipped (that used to be an anonymous signature bypass).
     if (createPayload.securePacket) {
       const parsedSp = SecurePacketSchema.safeParse(createPayload.securePacket);
-      if (parsedSp.success) {
-        const sp = parsedSp.data;
-        const signingPayload = SecurePacketService.getPacketSigningPayload(sp);
-        const validSig = await CryptoService.verifySignature(
-          signingPayload,
-          sp.signature,
-          sp.senderPublicKey
+      if (!parsedSp.success) {
+        return NextResponse.json(
+          { success: false, error: 'Некорректный формат защищённого пакета', code: 'INVALID_SECURE_PACKET' },
+          { status: 400 }
         );
-        if (!validSig) {
-          return NextResponse.json(
-            { success: false, error: 'Invalid emergency packet cryptographic signature' },
-            { status: 401 }
-          );
-        }
+      }
+      const sp = parsedSp.data;
+      const signingPayload = SecurePacketService.getPacketSigningPayload(sp);
+      const validSig = await CryptoService.verifySignature(
+        signingPayload,
+        sp.signature,
+        sp.senderPublicKey
+      );
+      if (!validSig) {
+        return NextResponse.json(
+          { success: false, error: 'Неверная криптографическая подпись пакета SOS', code: 'INVALID_SIGNATURE' },
+          { status: 401 }
+        );
       }
     }
 
-    const senderId = createPayload.senderId || auth.user.uid;
-    const senderName = createPayload.senderName || auth.user.displayName || 'Пользователь';
+    // Identity is taken from the verified session only: a caller can never raise an SOS
+    // on behalf of another hiker by sending their id in the request body.
+    const senderId = auth.user.uid;
+    const senderName = auth.user.displayName || 'Пользователь';
+    if (createPayload.senderId && createPayload.senderId !== senderId) {
+      return NextResponse.json(
+        { success: false, error: 'Нельзя отправлять SOS от имени другого участника', code: 'IDENTITY_MISMATCH' },
+        { status: 403 }
+      );
+    }
 
-    const created = ServerDbService.createEmergency({
+    const created = await getServerDataStore().createEmergency({
       senderId,
       senderName,
       location: createPayload.location,
       type: createPayload.type,
       message: createPayload.message,
-      status: 'ACTIVE',
       batteryLevel: createPayload.batteryLevel,
-      acknowledgedBy: [],
     });
 
     return NextResponse.json({ success: true, data: created }, { status: 201 });

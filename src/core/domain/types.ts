@@ -6,6 +6,15 @@
 
 export type PrivacyMode = 'NORMAL' | 'REDUCED' | 'STEALTH' | 'EMERGENCY';
 
+/**
+ * Provenance of a record.
+ *
+ * `simulated` marks synthetic demo data: it must never be presented as live telemetry and is
+ * rejected by the server store, so an operator can never mistake a demo participant for a
+ * real one (a safety requirement for search-and-rescue tooling).
+ */
+export type DataSource = 'live' | 'simulated';
+
 export type TransportType = 'INTERNET' | 'MESH_CORE' | 'OFFLINE_BUFFER';
 
 export type MemberStatus = 'На тропе' | 'На воде' | 'В лагере' | 'SOS' | 'Оффлайн';
@@ -30,6 +39,8 @@ export interface LocationUpdate {
   batteryLevel?: number; // 0..100%
   privacyMode: PrivacyMode;
   isEmergency?: boolean;
+  /** Defaults to `live` when absent; only demo mode produces `simulated` records. */
+  source?: DataSource;
 }
 
 export interface Member {
@@ -39,7 +50,17 @@ export interface Member {
   role?: 'LEADER' | 'GUIDE' | 'MEMBER' | 'MEDIC';
   status: MemberStatus;
   battery: number;
-  coords: string; // Formatted coordinate string (e.g. "43.3550° с.ш., 42.4392° в.д.")
+  /**
+   * Numeric position — the source of truth for maps, geofences and analytics.
+   * Absent while a device has no GPS fix yet.
+   */
+  latitude?: number;
+  longitude?: number;
+  /**
+   * Display label, always derived from `latitude`/`longitude` via `describePosition()`.
+   * Never parse it: use `toPosition()` / `describePosition()` from `member-position.ts`.
+   */
+  coords?: string;
   lastLocation?: LocationUpdate;
   lastUpdate: string; // Human readable (e.g. "2 минуты назад")
   lastUpdateTimestamp: number; // Unix epoch ms
@@ -49,6 +70,8 @@ export interface Member {
   privacyMode?: PrivacyMode;
   phone?: string;
   emergencyContact?: string;
+  /** Defaults to `live` when absent; demo mode tags its participants as `simulated`. */
+  source?: DataSource;
 }
 
 export interface Group {
@@ -68,6 +91,8 @@ export interface Group {
   safeRadiusMeters?: number; // Geofence safety radius in meters (FR-002, default: 500)
   version?: number; // Optimistic Concurrency Control (OCC)
   updatedAt?: number;
+  /** Defaults to `live`; demo mode produces `simulated` groups that are never persisted. */
+  source?: DataSource;
 }
 
 export interface Route {
@@ -94,7 +119,7 @@ export type UserRole = 'hiker' | 'guide' | 'rescuer' | 'admin';
 export interface AuditLogEntry {
   id: string;
   timestamp: number;
-  category: 'GPS' | 'SECURITY' | 'TRANSPORT' | 'OCC' | 'SOS' | 'AUTH';
+  category: 'GPS' | 'SECURITY' | 'TRANSPORT' | 'OCC' | 'SOS' | 'AUTH' | 'DEMO';
   message: string;
   details?: Record<string, unknown>;
 }

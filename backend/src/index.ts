@@ -11,26 +11,32 @@ import { createDrizzleRepositories } from './repositories/drizzle.repositories.j
 import { TokenService } from './auth/jwt.js';
 import { rateLimiter } from './middleware/rate-limiter.js';
 import { createApp } from './app.js';
+import { loadBackendEnv } from './config/env.js';
 
 dotenv.config();
 
-const PORT = parseInt(process.env.PORT || '4000', 10);
-const HOST = process.env.HOST || '0.0.0.0';
-
 async function bootstrap() {
-  console.log('[Treeline Backend] Initializing service...');
+  // Fail fast on insecure or incomplete configuration (no silent secret fallbacks).
+  const env = loadBackendEnv();
+  const PORT = env.port;
+  const HOST = env.host;
+
+  console.log(
+    `[Treeline Backend] Starting (env=${env.nodeEnv}, cors origins=${env.corsOrigins.join(', ') || 'none'})`
+  );
 
   // Auto-migrate schema on bootstrap if not already initialized
   await runAutoMigrations(queryClient);
 
   // Initialize Drizzle Repositories and Token Service
   const repos = createDrizzleRepositories(db);
-  const tokenService = new TokenService(repos.tokens, process.env.JWT_SECRET);
+  const tokenService = new TokenService(repos.tokens, env.jwtSecret);
 
   const app = createApp({
     repos,
     tokenService,
     rateLimiter,
+    corsOrigins: env.corsOrigins,
   });
 
   const server = http.createServer(app);

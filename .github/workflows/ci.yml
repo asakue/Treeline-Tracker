@@ -6,9 +6,15 @@ on:
   pull_request:
     branches: [ main ]
 
+env:
+  # Deterministic, non-secret configuration for the test/build steps.
+  AUTH_JWT_SECRET: ci-only-jwt-secret-at-least-32-characters
+  TREELINE_DATA_DIR: .data-ci
+  NEXT_TELEMETRY_DISABLED: '1'
+
 jobs:
   validate:
-    name: Lint, Typecheck & Test
+    name: Lint, Typecheck, Architecture & Test
     runs-on: ubuntu-latest
 
     steps:
@@ -26,29 +32,64 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: TruffleHog OSS Secret Scan
+      # Secrets are a hard gate: a verified leak fails the build (no continue-on-error).
+      - name: TruffleHog OSS secret scan
         uses: trufflesecurity/trufflehog@main
         with:
           path: ./
           base: ${{ github.event.repository.default_branch }}
           head: HEAD
           extra_args: --only-verified
-        continue-on-error: true
 
-      - name: Pre-commit Security & Credential Scanner
+      - name: Repository credential scan
         run: npm run security:scan
 
+      # `deslop` enforces the layered architecture (core must not import infrastructure, no cycles).
+      - name: Install deslop-please
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          if curl -fsSL https://raw.githubusercontent.com/deterministic-machines/deslop-please/main/install.sh | sh; then
+            for candidate in "$HOME/.local/bin/deslop-please" "/usr/local/bin/deslop-please"; do
+              if [ -x "$candidate" ]; then
+                echo "DESLOP_PLEASE_BIN=$candidate" >> "$GITHUB_ENV"
+                exit 0
+              fi
+            done
+          fi
+          echo "::error::Could not install deslop-please; the architecture gate cannot run."
+          exit 1
 
-      - name: Type Check
+      - name: Architecture gate (deslop)
+        run: npm run deslop
+
+      - name: Type check (app)
         run: npm run typecheck
 
-      - name: Linter Check
+      - name: Type check (backend service)
+        run: npx tsc -p backend/tsconfig.json --noEmit
+
+      - name: Lint
         run: npm run lint
 
-      - name: Unit Tests (Vitest)
+      - name: Unit & integration tests (Vitest)
         run: npm test
 
-      - name: Build Test
+      - name: Build
         run: npm run build
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+
+      # The E2E runner talks to a production server started by the suite itself.
+      - name: End-to-end tests
+        run: npm run test:e2e
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-failure-logs
+          path: |
+            .data-ci/**
+            npm-debug.log
+          retention-days: 7

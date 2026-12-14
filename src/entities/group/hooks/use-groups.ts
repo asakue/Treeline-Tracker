@@ -1,11 +1,14 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Group } from '@/core/domain/types';
 import { groupRepository } from '@/infrastructure/repositories';
 import { IdentityManager } from '@/core/security/identity-manager';
-import { groupChats as initialChats, type Hiker } from '../model/groups-data';
+import { groupChats as initialChats } from '../model/groups-data';
 import { resilientStorage } from '@/shared/lib/resilient-storage';
+import { demoMode } from '@/core/demo/demo-mode';
+import { createDemoGroups } from '@/core/demo/demo-dataset';
+import { useHikerDataSimulation } from '@/entities/hiker';
 
 const CHATS_STORAGE_KEY = 'groupChats';
 const GROUPS_STORAGE_KEY = 'hiker_groups_data';
@@ -58,20 +61,6 @@ export const useGroups = () => {
       };
     }
   }, [loadGroups]);
-
-  const updateGroupsWithSimulatedData = useCallback((simulatedHikers: Hiker[]) => {
-    if (simulatedHikers.length > 0) {
-      setGroups((currentGroups) =>
-        currentGroups.map((group) => ({
-          ...group,
-          hikers: (group.hikers || []).map((hiker) => {
-            const matchingSimulatedHiker = simulatedHikers.find((sh) => sh.id === hiker.id);
-            return matchingSimulatedHiker || hiker;
-          }),
-        }))
-      );
-    }
-  }, []);
 
   const saveGroups = useCallback(async (updatedGroups: Group[]) => {
     try {
@@ -162,13 +151,28 @@ export const useGroups = () => {
     }
   }, []);
 
+  // Demo groups exist only in UI state: they are appended to the rendered list and are never
+  // written to the repository, so a reload cannot persist synthetic data (see ADR-016/P1-6).
+  const demoEnabled = useSyncExternalStore(demoMode.subscribe, demoMode.isEnabled, () => false);
+  const demoHikers = useHikerDataSimulation();
+  const visibleGroups = useMemo(() => {
+    if (!demoEnabled) return groups;
+
+    const [demoGroup, ...staticDemoGroups] = createDemoGroups();
+    // The first demonstration group keeps the moving participants from the simulation hook so the
+    // map and the tracker have something alive to show; the rest stay static for the report.
+    const movingDemoGroup: Group =
+      demoHikers.length > 0 ? { ...demoGroup, hikers: demoHikers } : demoGroup;
+
+    return [...groups, movingDemoGroup, ...staticDemoGroups];
+  }, [demoEnabled, groups, demoHikers]);
+
   return {
-    groups,
+    groups: visibleGroups,
     addGroup,
     updateGroup,
     deleteGroup,
     isLoaded,
     setGroups: saveGroups,
-    updateGroupsWithSimulatedData,
   };
 };

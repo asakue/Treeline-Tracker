@@ -191,7 +191,13 @@ export function RoleActionHud({ onOpenChaos, onOpenAudit }: RoleActionHudProps) 
             variant="default"
             size="sm"
             onClick={() => setView('search')}
-            className="h-7 px-2.5 text-xs font-semibold gap-1.5 bg-rose-600 hover:bg-rose-700 text-white"
+            disabled={!Rbac.hasPermission('canAccessSARAI')}
+            title={
+              Rbac.hasPermission('canAccessSARAI')
+                ? 'Расчёт поисковых секторов'
+                : 'Требуется подтверждение MFA'
+            }
+            className="h-7 px-2.5 text-xs font-semibold gap-1.5 bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-60"
           >
             <Search className="size-3.5" />
             <span>ИИ-Поиск SAR</span>

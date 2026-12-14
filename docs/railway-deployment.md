@@ -77,8 +77,10 @@ psql "$DATABASE_URL" -f backend/schema.sql
 | `DATABASE_URL` | Да | Строка подключения PostgreSQL + PostGIS |
 | `JWT_SECRET` | Да | Криптостойкий секрет (>= 32 байта) для подписи Access JWT |
 | `JWT_REFRESH_SECRET` | Да | Отдельный криптостойкий секрет для Refresh-токенов |
-| `CORS_ORIGIN` | Да | Публичный HTTPS-домен фронтенда |
+| `CORS_ORIGINS` | Да | Список доверенных origin'ов фронтенда через запятую (например `https://app.example.up.railway.app`). `*` в production отклоняется на старте |
 | `MQTT_BROKER_URL` | Опционально | `mqtt://<mosquitto-host>:1883` для LoRa-шлюза |
+| `MQTT_USERNAME` | Да при использовании MQTT | Учётная запись моста (создаётся в `passwd` брокера) |
+| `MQTT_PASSWORD` | Да при использовании MQTT | Пароль моста |
 
 3. Включите публичный домен Railway и настройте Healthcheck Path: `/health`.
 
@@ -93,10 +95,13 @@ psql "$DATABASE_URL" -f backend/schema.sql
 | `NEXT_PUBLIC_API_URL` | Да | Публичный URL бэкенда (например, `https://api.example.up.railway.app/api/v1`) |
 | `NEXT_PUBLIC_WS_URL` | Да | Публичный WSS URL бэкенда (например, `wss://api.example.up.railway.app/ws`) |
 | `GEMINI_API_KEY` | Опционально | Ключ Google AI для SAR-анализа зон поиска (Genkit) |
+| `AUTH_JWT_SECRET` | Да | Секрет подписи сессий Next.js-контура (>= 32 символов). Без него сервис отвечает `503 AUTH_UNAVAILABLE` |
+| `TREELINE_DATA_DIR` | Нет | Каталог долговременного состояния (по умолчанию `/app/.data`); подключите volume |
 
 ### Шаг 4. (Опционально) Развертывание MQTT-брокера Mosquitto
 1. Добавьте сервис из Docker-образа `eclipse-mosquitto:2`.
-2. Подключите конфигурацию из `infra/mosquitto/mosquitto.conf` и пробросьте внутренний порт `1883` для бэкенда.
+2. Подключите конфигурацию `mosquitto/mosquitto.conf` и ACL `mosquitto/acl`; создайте `passwd` через `scripts/mosquitto-setup.sh` (анонимный доступ отключён, брокер без `passwd` не стартует).
+3. Пробросьте внутренний порт `1883` только для бэкенда; наружу публикуйте 9001 (WebSockets) лишь через reverse proxy с TLS.
 
 ---
 

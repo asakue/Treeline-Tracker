@@ -7,6 +7,7 @@ import { Input } from '@/shared/ui/forms/input';
 import { Label } from '@/shared/ui/primitives/label';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS } from '@/core/security/rbac-service';
+import { SessionError } from '@/core/security/auth/session-client';
 import type { UserRole } from '@/core/domain/types';
 
 interface SignUpFormProps {
@@ -39,49 +40,32 @@ export function SignUpForm({ onSuccess, onSwitchToSignIn }: SignUpFormProps) {
       return;
     }
 
-    if (password.length < 6) {
-      setErrorMsg('Пароль должен содержать минимум 6 символов');
+    if (password.length < 8) {
+      setErrorMsg('Пароль должен содержать минимум 8 символов');
       return;
     }
 
     setIsLoading(true);
 
     try {
-      // 1. Try to register against backend API if reachable
-      const response = await fetch('/api/v1/auth/register', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          email: email.trim(),
-          password,
-          displayName: displayName.trim(),
-          callSign: callSign.trim() || displayName.trim().slice(0, 8),
-          role: selectedRole,
-        }),
-      }).catch(() => null);
-
-      if (response && response.ok) {
-        const data = await response.json();
-        if (data.tokens) {
-          localStorage.setItem('treeline_access_token', data.tokens.accessToken);
-          localStorage.setItem('treeline_refresh_token', data.tokens.refreshToken);
-        }
-      }
-
-      // Update local session
-      Rbac.signIn(
-        email.trim(),
-        `${displayName.trim()}${callSign ? ` [${callSign.trim()}]` : ''}`,
-        selectedRole
-      );
+      // The account is created server-side; the returned fallback role reflects what the
+      // server actually granted (privileged roles are never self-assigned).
+      const session = await Rbac.signUp({
+        email: email.trim(),
+        password,
+        displayName: `${displayName.trim()}${callSign ? ` [${callSign.trim()}]` : ''}`,
+        role: selectedRole,
+      });
 
       toast({
         title: 'Регистрация завершена',
-        description: `Аккаунт создан с профилем ${ROLE_PERMISSIONS[selectedRole].label}`,
+        description: `Аккаунт создан с профилем ${ROLE_PERMISSIONS[session.role].label}`,
       });
       onSuccess();
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Ошибка регистрации');
+    } catch (error) {
+      setErrorMsg(
+        error instanceof SessionError ? error.message : 'Сервис регистрации недоступен. Попробуйте позже.'
+      );
     } finally {
       setIsLoading(false);
     }
@@ -198,7 +182,7 @@ export function SignUpForm({ onSuccess, onSwitchToSignIn }: SignUpFormProps) {
           Роль и уровень ответственности
         </Label>
         <div className="grid grid-cols-2 gap-2">
-          {(['hiker', 'guide', 'rescuer', 'admin'] as UserRole[]).map((role) => {
+          {(['hiker', 'guide'] as UserRole[]).map((role) => {
             const isSelected = selectedRole === role;
             const meta = ROLE_PERMISSIONS[role];
             return (
@@ -217,13 +201,7 @@ export function SignUpForm({ onSuccess, onSwitchToSignIn }: SignUpFormProps) {
                   {isSelected && <CheckCircle2 className="size-3.5 text-primary" />}
                 </div>
                 <p className="text-[11px] leading-tight text-muted-foreground mt-0.5 truncate">
-                  {role === 'hiker'
-                    ? 'Личный трек и SOS'
-                    : role === 'guide'
-                    ? 'Управление группой'
-                    : role === 'rescuer'
-                    ? 'ПСО / МЧС / SAR'
-                    : 'Конфигурация узлов'}
+                  {role === 'hiker' ? 'Личный трек и SOS' : 'Управление группой'}
                 </p>
               </button>
             );

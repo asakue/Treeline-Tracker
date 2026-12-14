@@ -61,5 +61,24 @@ secrets.json
 .agent
 .agents/
 
+# Local auth store (accounts, refresh tokens) — never commit
+.data/
+
+# MQTT credentials generated locally by scripts/mosquitto-setup.sh
+mosquitto/passwd
+
 
 .env*
+
+# Keep the env template tracked: the last matching pattern wins in Git.
+!.env.example
+
+# local development data
+.data-dev/
+.data-ci/
+.data/
+
+# local screenshots and probes
+shots/
+.console.json
+.probe.js

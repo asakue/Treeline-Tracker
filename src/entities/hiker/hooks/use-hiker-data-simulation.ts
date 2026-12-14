@@ -1,69 +1,42 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { Hiker } from '@/entities/hiker';
-import { availableHikers as initialHikers } from '@/entities/group';
+import { demoMode } from '@/core/demo/demo-mode';
+import { advanceSyntheticHikers, createSyntheticHikers } from '@/core/demo/synthetic-hikers';
 
-// Function to format time difference
-const formatTimeAgo = (lastUpdate: number): string => {
-  const now = Date.now();
-  const seconds = Math.floor((now - lastUpdate) / 1000);
+/** How often the demo participants move. Nothing runs while demo mode is off. */
+export const DEMO_TICK_MS = 5000;
 
-  if (seconds < 5) return 'только что';
-  if (seconds < 60) return `${seconds} секунд назад`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} минут назад`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} часов назад`;
-};
+/**
+ * Returns the synthetic participants of the current **demo mode**.
+ *
+ * Contract:
+ * - demo mode off (default) → always an empty array, no timers, no state churn;
+ * - demo mode on → a stable set of participants tagged `source: 'simulated'`.
+ *
+ * The hook is the only place that runs the simulation loop, so live telemetry can never be
+ * mutated by a background effect.
+ */
+export const useHikerDataSimulation = (): Hiker[] => {
+  const [enabled, setEnabled] = useState<boolean>(() => demoMode.isEnabled());
+  const [hikers, setHikers] = useState<Hiker[]>([]);
 
-// Simulation parameters
-const COORD_CHANGE_AMOUNT = 0.0001; // smaller change for smoother movement
-const BATTERY_DRAIN_RATE = 0.05; // percentage points per interval
-const UPDATE_INTERVAL = 5000; // 5 seconds
-
-export const useHikerDataSimulation = () => {
-  const [hikers, setHikers] = useState<Hiker[]>(() => 
-    initialHikers.map(h => ({...h, lastUpdateTimestamp: Date.now()}))
-  );
+  useEffect(() => demoMode.subscribe(setEnabled), []);
 
   useEffect(() => {
+    if (!enabled) {
+      setHikers([]);
+      return;
+    }
+
+    setHikers(createSyntheticHikers());
     const interval = setInterval(() => {
-      setHikers(currentHikers =>
-        currentHikers.map(hiker => {
-          // 1. Simulate coordinate change
-          const latChange = (Math.random() - 0.5) * COORD_CHANGE_AMOUNT;
-          const lonChange = (Math.random() - 0.5) * COORD_CHANGE_AMOUNT;
-          
-          const coordsParts = hiker.coords.replace(/° с\.ш\.,?|° в\.д\./g, '').split(/,?\s+/);
-          let newLat = parseFloat(coordsParts[0]);
-          let newLon = parseFloat(coordsParts[1]);
-
-          if (!isNaN(newLat) && !isNaN(newLon)) {
-              newLat += latChange;
-              newLon += lonChange;
-          }
-
-          // 2. Simulate battery drain
-          let newBattery = hiker.battery - BATTERY_DRAIN_RATE;
-          if (newBattery < 0) newBattery = 0;
-
-          // 3. Update timestamp
-          const newTimestamp = Date.now();
-
-          return {
-            ...hiker,
-            coords: `${newLat.toFixed(6)}° с.ш., ${newLon.toFixed(6)}° в.д.`,
-            battery: parseFloat(newBattery.toFixed(2)),
-            lastUpdate: formatTimeAgo(newTimestamp),
-            lastUpdateTimestamp: newTimestamp, // Store raw timestamp
-          };
-        })
-      );
-    }, UPDATE_INTERVAL);
+      setHikers((previous) => advanceSyntheticHikers(previous));
+    }, DEMO_TICK_MS);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [enabled]);
 
   return hikers;
 };

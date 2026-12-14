@@ -51,14 +51,6 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
     }
   };
 
-  const handleSelectRole = (newRole: UserRole) => {
-    Rbac.switchRole(newRole);
-    toast({
-      title: 'Роль обновлена',
-      description: `Активирован профиль: ${ROLE_PERMISSIONS[newRole].label}`,
-    });
-  };
-
   const handleVerifyMfa = () => {
     if (!mfaCode.trim() || mfaCode.length < 6) {
       toast({
@@ -124,36 +116,41 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
           {/* Role switcher selection */}
           <div>
             <Label className="text-xs font-semibold mb-2 block">
-              Выберите активную роль системы:
+              Роль текущей сессии (назначается сервером):
             </Label>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               {(['hiker', 'guide', 'rescuer', 'admin'] as UserRole[]).map((role) => {
                 const info = ROLE_PERMISSIONS[role];
                 const isCurrent = session.role === role;
                 const Icon = getRoleIcon(role);
+                const granted = Object.values(info.permissions).filter(Boolean).length;
 
                 return (
-                  <button
-                    key={`role-pick-${role}`}
-                    onClick={() => handleSelectRole(role)}
+                  <div
+                    key={`role-info-${role}`}
+                    aria-current={isCurrent ? 'true' : undefined}
+                    data-testid={`expedition-role-${role}`}
                     className={cn(
-                      'p-2.5 rounded-lg border text-left transition-all flex flex-col gap-1 cursor-pointer',
+                      'p-2.5 rounded-lg border text-left flex flex-col gap-1',
                       isCurrent
                         ? 'bg-primary/10 border-primary text-foreground ring-1 ring-primary/40'
-                        : 'bg-card hover:bg-muted/60 border-border text-muted-foreground hover:text-foreground'
+                        : 'bg-card border-border text-muted-foreground'
                     )}
                   >
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-xs flex items-center gap-1.5 text-foreground">
                         <Icon className="size-3.5 text-primary" />
-                        {info.label.split(' ')[0]}
+                        {info.shortLabel}
                       </span>
-                      {isCurrent && <CheckCircle2 className="size-3.5 text-primary" />}
+                      <span className="flex items-center gap-1.5">
+                        <span className="text-[10px] font-mono">{granted} прав</span>
+                        {isCurrent && <CheckCircle2 className="size-3.5 text-primary" />}
+                      </span>
                     </div>
                     <span className="text-[10px] leading-tight text-muted-foreground">
-                      {info.description.slice(0, 58)}...
+                      {info.description}
                     </span>
-                  </button>
+                  </div>
                 );
               })}
             </div>
@@ -193,8 +190,13 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
                 size="sm"
                 className="flex-1 text-xs"
                 onClick={() => {
-                  Rbac.signIn('guide@treeline.app', 'Иван (Инструктор)', 'guide');
-                  toast({ title: 'Вход выполнен', description: 'Сеанс руководителя группы активирован.' });
+                  // Signed guest session with the non-privileged `guide` role.
+                  void Rbac.signInAsGuest('Иван (Инструктор)', 'guide').then(() =>
+                    toast({
+                      title: 'Гостевой сеанс Инструктора',
+                      description: 'Выдана подписанная сессия с ролью «Инструктор».',
+                    })
+                  );
                 }}
               >
                 Войти как Инструктор
@@ -204,11 +206,16 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
                 size="sm"
                 className="flex-1 text-xs"
                 onClick={() => {
-                  Rbac.signIn('rescuer@mchs.gov', 'Отряд ПСО 112', 'rescuer');
-                  toast({ title: 'Вход выполнен', description: 'Сеанс дежурного спасателя активирован.' });
+                  // Privileged roles cannot be self-assigned: rescuers sign in with a real account.
+                  toast({
+                    title: 'Требуются учётные данные ПСО',
+                    description:
+                      'Роль спасателя назначается администратором. Войдите по e-mail и паролю во вкладке «Вход».',
+                  });
+                  onOpenChange(false);
                 }}
               >
-                Войти как Спасатель
+                Вход для ПСО / МЧС
               </Button>
             </div>
             <div className="flex justify-between items-center pt-1">
@@ -217,8 +224,10 @@ export function AuthDialog({ open, onOpenChange, session }: AuthDialogProps) {
                 size="sm"
                 className="text-xs text-destructive hover:bg-destructive/10"
                 onClick={() => {
-                  Rbac.signOut();
-                  toast({ title: 'Сеанс завершен', description: 'Кэш очищен. Активирован гостевой профиль.' });
+                  void Rbac.signOut().then(() => {
+                    toast({ title: 'Сеанс завершен', description: 'Серверная сессия отозвана.' });
+                    onOpenChange(false);
+                  });
                 }}
               >
                 Выйти из системы

@@ -1,6 +1,9 @@
 /**
- * @fileoverview Multi-Tier Sliding-Window Rate Limiter with Emergency SOS Priority Bypass
- * Conforms to Interface Contract §1 & Milestone 1 Architecture.
+ * @fileoverview Multi-Tier Sliding-Window Rate Limiter
+ *
+ * Emergency SOS traffic gets its own dedicated high-burst tier instead of an unconditional
+ * bypass: a client-supplied header or body flag must never switch rate limiting off, because
+ * that turns any endpoint into an unmetered amplification/DoS vector.
  */
 
 import { Request, Response, NextFunction } from 'express';
@@ -16,6 +19,8 @@ export interface RateLimiterOptions {
   apiTier?: RateLimiterTierConfig;       // e.g. 120 req / 60 sec
   telemetryTier?: RateLimiterTierConfig; // e.g. 300 req / 60 sec
   meshTier?: RateLimiterTierConfig;      // e.g. 180 req / 60 sec
+  /** High-burst channel reserved for distress signals (bounded, never unlimited). */
+  emergencyTier?: RateLimiterTierConfig; // e.g. 600 req / 60 sec
 }
 
 export class SlidingWindowRateLimiter {
@@ -28,6 +33,7 @@ export class SlidingWindowRateLimiter {
     api: RateLimiterTierConfig;
     telemetry: RateLimiterTierConfig;
     mesh: RateLimiterTierConfig;
+    emergency: RateLimiterTierConfig;
   };
 
   constructor(options?: RateLimiterOptions) {
@@ -36,6 +42,7 @@ export class SlidingWindowRateLimiter {
       api: options?.apiTier || { windowMs: 60 * 1000, maxRequests: 120 },
       telemetry: options?.telemetryTier || { windowMs: 60 * 1000, maxRequests: 300 },
       mesh: options?.meshTier || { windowMs: 60 * 1000, maxRequests: 180 },
+      emergency: options?.emergencyTier || { windowMs: 60 * 1000, maxRequests: 600 },
     };
 
     // Automated cleanup sweep every 60 seconds
@@ -92,27 +99,20 @@ export class SlidingWindowRateLimiter {
       const path = req.path || req.originalUrl || '';
 
       // =======================================================================
-      // 1. EMERGENCY SOS PRIORITY BYPASS
-      // Emergency distress signals must NEVER be rate limited or dropped!
-      // =======================================================================
-      const isEmergencyRoute = path === '/api/v1/emergency/sos' || path.includes('/emergency/sos');
-      const hasEmergencyHeader = (req.headers['x-emergency-priority'] as string)?.toUpperCase() === 'SOS';
-      const hasEmergencyBody = req.body?.isEmergency === true || req.body?.priority === 'ALERT';
-
-      if (isEmergencyRoute || hasEmergencyHeader || hasEmergencyBody) {
-        res.setHeader('X-RateLimit-Bypass', 'EMERGENCY_PRIORITY_SOS');
-        return next();
-      }
-
-      // =======================================================================
-      // 2. TIER CLASSIFICATION
+      // 1. TIER CLASSIFICATION
+      // Paths decide the tier. Client-controlled headers and body flags are ignored on
+      // purpose: trusting them allowed any caller to disable rate limiting everywhere.
       // =======================================================================
       let tier: RateLimiterTierConfig;
       let subjectKey: string;
       const clientIp = this.extractClientIp(req);
       const userId = req.user?.sub;
 
-      if (path.startsWith('/api/v1/auth')) {
+      if (path.includes('/emergency/sos')) {
+        // Distress signals: a dedicated high-burst channel, still bounded per subject.
+        tier = this.config.emergency;
+        subjectKey = `emergency:${userId || clientIp}`;
+      } else if (path.startsWith('/api/v1/auth')) {
         tier = this.config.auth;
         subjectKey = `auth:${clientIp}`;
       } else if (path.startsWith('/api/v1/telemetry')) {

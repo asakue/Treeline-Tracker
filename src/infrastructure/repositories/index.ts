@@ -32,10 +32,10 @@ export * from '@/core/repositories/local-storage-emergency-repository';
 export * from '@/core/repositories/local-storage-location-repository';
 
 export class RepositoryContainer {
-  private static groupRepo: IGroupRepository;
-  private static routeRepo: IRouteRepository;
-  private static locationRepo: ILocationRepository;
-  private static emergencyRepo: IEmergencyRepository;
+  private static groupRepo?: IGroupRepository;
+  private static routeRepo?: IRouteRepository;
+  private static locationRepo?: ILocationRepository;
+  private static emergencyRepo?: IEmergencyRepository;
 
   public static getGroupRepository(): IGroupRepository {
     if (!this.groupRepo) {
@@ -78,10 +78,10 @@ export class RepositoryContainer {
   }
 
   public static reset(): void {
-    this.groupRepo = undefined as any;
-    this.routeRepo = undefined as any;
-    this.locationRepo = undefined as any;
-    this.emergencyRepo = undefined as any;
+    this.groupRepo = undefined;
+    this.routeRepo = undefined;
+    this.locationRepo = undefined;
+    this.emergencyRepo = undefined;
   }
 }
 

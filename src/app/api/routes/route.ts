@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { ServerDbService } from '@/lib/server-db';
-import { enforceRateLimit, validateRequestBody, handleApiError, authenticateRequest } from '@/core/security/api-security';
+import { enforceRateLimit, validateRequestBody, handleApiError } from '@/core/security/api-security';
+import { authenticateRequest } from '@/infrastructure/auth/request-authenticator';
+import { getServerDataStore } from '@/infrastructure/persistence/server-data-runtime';
 import { RouteDifficultySchema } from '@/core/domain/schemas';
 import { z } from 'zod';
 
@@ -21,21 +22,38 @@ const CreateRouteInputSchema = z.object({
 const UpdateRouteInputSchema = z.object({
   id: z.string().min(1, 'ID маршрута обязателен'),
 }).and(CreateRouteInputSchema.partial().extend({
-  version: z.number().optional(),
+  /** Version the caller last read — enforced as an optimistic concurrency precondition. */
+  version: z.number().int().positive().optional(),
 }));
+
+function readPageQuery(req: NextRequest): { limit?: number; offset?: number } {
+  const { searchParams } = new URL(req.url);
+  const rawLimit = searchParams.get('limit');
+  const rawOffset = searchParams.get('offset');
+  const limit = rawLimit === null ? undefined : Number.parseInt(rawLimit, 10);
+  const offset = rawOffset === null ? undefined : Number.parseInt(rawOffset, 10);
+  return {
+    limit: Number.isFinite(limit) ? limit : undefined,
+    offset: Number.isFinite(offset) ? offset : undefined,
+  };
+}
 
 export async function GET(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 120, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req);
-  if (!auth.authenticated && auth.response) return auth.response;
+  const auth = await authenticateRequest(req);
+  if (!auth.authenticated) return auth.response;
 
   try {
     const { searchParams } = new URL(req.url);
     const includeArchived = searchParams.get('includeArchived') === 'true';
-    const routes = ServerDbService.getRoutes(includeArchived);
-    return NextResponse.json({ success: true, data: routes });
+    const page = await getServerDataStore().listRoutes({ ...readPageQuery(req), includeArchived });
+    return NextResponse.json({
+      success: true,
+      data: page.items,
+      meta: { total: page.total, limit: page.limit, offset: page.offset, hasMore: page.hasMore },
+    });
   } catch (error) {
     return handleApiError(error, 500);
   }
@@ -45,18 +63,16 @@ export async function POST(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 60, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req, {
+  const auth = await authenticateRequest(req, {
     requiredRole: ['guide', 'rescuer', 'admin'],
   });
-  if (!auth.authenticated && auth.response) return auth.response;
+  if (!auth.authenticated) return auth.response;
 
   try {
     const validation = await validateRequestBody(req, CreateRouteInputSchema);
-    if (!validation.success) {
-      return validation.response;
-    }
+    if (!validation.success) return validation.response;
 
-    const created = ServerDbService.createRoute(validation.data as any);
+    const created = await getServerDataStore().createRoute(validation.data);
     return NextResponse.json({ success: true, data: created }, { status: 201 });
   } catch (error) {
     return handleApiError(error, 400);
@@ -67,19 +83,17 @@ export async function PUT(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 90, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req, {
+  const auth = await authenticateRequest(req, {
     requiredRole: ['guide', 'rescuer', 'admin'],
   });
-  if (!auth.authenticated && auth.response) return auth.response;
+  if (!auth.authenticated) return auth.response;
 
   try {
     const validation = await validateRequestBody(req, UpdateRouteInputSchema);
-    if (!validation.success) {
-      return validation.response;
-    }
+    if (!validation.success) return validation.response;
 
-    const { id, ...data } = validation.data;
-    const updated = ServerDbService.updateRoute(id, data as any);
+    const { id, version, ...patch } = validation.data;
+    const updated = await getServerDataStore().updateRoute(id, patch, version);
     return NextResponse.json({ success: true, data: updated });
   } catch (error) {
     return handleApiError(error, 400);
@@ -90,10 +104,10 @@ export async function DELETE(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 60, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req, {
+  const auth = await authenticateRequest(req, {
     requiredRole: ['guide', 'rescuer', 'admin'],
   });
-  if (!auth.authenticated && auth.response) return auth.response;
+  if (!auth.authenticated) return auth.response;
 
   try {
     const { searchParams } = new URL(req.url);
@@ -104,7 +118,7 @@ export async function DELETE(req: NextRequest) {
         { status: 400 }
       );
     }
-    const success = ServerDbService.deleteRoute(id.trim());
+    const success = await getServerDataStore().deleteRoute(id.trim());
     return NextResponse.json({ success });
   } catch (error) {
     return handleApiError(error, 500);

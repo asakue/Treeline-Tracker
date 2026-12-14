@@ -1,13 +1,17 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { validateAndIncrementVersion, ConcurrencyConflictError, withOccRetry, type VersionedEntity } from '@/core/domain/occ';
-import { Rbac, ROLE_PERMISSIONS } from '@/core/security/rbac-service';
+import { Rbac, ROLE_PERMISSIONS, canRole } from '@/core/security/rbac-service';
 import { TransportManager } from '@/core/transport';
 import { ChaosSimulator } from '@/core/transport/chaos-simulator';
 import { AuditLogger } from '@/core/transport/audit-logger';
+import { demoMode } from '@/core/demo/demo-mode';
 
 describe('Resilience, OCC, RBAC & Transport Integration Tests', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    // Mesh failover is exercised with the documented demo radio: real delivery needs a broker.
+    demoMode.setEnabled(true);
+    void TransportManager.refreshMeshAvailability();
     ChaosSimulator.updateConfig({
       forceOfflineInternet: false,
       forceOfflineMesh: false,
@@ -106,36 +110,40 @@ describe('Resilience, OCC, RBAC & Transport Integration Tests', () => {
 
   describe('2. Role-Based Access Control (RBAC) & Multi-Factor Authentication', () => {
     it('enforces distinct permission matrix across roles', () => {
-      expect(ROLE_PERMISSIONS.hiker.canCreateGroup).toBe(false);
-      expect(ROLE_PERMISSIONS.hiker.canTriggerSOS).toBe(true);
+      expect(ROLE_PERMISSIONS.hiker.permissions.canCreateGroup).toBe(false);
+      expect(ROLE_PERMISSIONS.hiker.permissions.canTriggerSOS).toBe(true);
 
-      expect(ROLE_PERMISSIONS.guide.canCreateGroup).toBe(true);
-      expect(ROLE_PERMISSIONS.guide.canDrawRoute).toBe(true);
-      expect(ROLE_PERMISSIONS.guide.canAccessSARAI).toBe(false);
+      expect(ROLE_PERMISSIONS.guide.permissions.canCreateGroup).toBe(true);
+      expect(ROLE_PERMISSIONS.guide.permissions.canDrawRoute).toBe(true);
+      expect(ROLE_PERMISSIONS.guide.permissions.canAccessSARAI).toBe(false);
 
-      expect(ROLE_PERMISSIONS.rescuer.canAccessSARAI).toBe(true);
-      expect(ROLE_PERMISSIONS.rescuer.canAcknowledgeEmergency).toBe(true);
+      expect(ROLE_PERMISSIONS.rescuer.permissions.canAccessSARAI).toBe(true);
+      expect(ROLE_PERMISSIONS.rescuer.permissions.canAcknowledgeEmergency).toBe(true);
       expect(ROLE_PERMISSIONS.rescuer.requiresMfa).toBe(true);
 
-      expect(ROLE_PERMISSIONS.admin.canCreateGroup).toBe(true);
-      expect(ROLE_PERMISSIONS.admin.canAccessChaosSimulator).toBe(true);
+      expect(ROLE_PERMISSIONS.admin.permissions.canCreateGroup).toBe(true);
+      expect(ROLE_PERMISSIONS.admin.permissions.canAccessChaosSimulator).toBe(true);
       expect(ROLE_PERMISSIONS.admin.requiresMfa).toBe(true);
     });
 
-    it('allows role switching and verifies permission changes', () => {
-      Rbac.switchRole('hiker');
-      expect(Rbac.getSession().role).toBe('hiker');
-      expect(Rbac.hasPermission('canCreateGroup')).toBe(false);
+    it('gates the interface from the server-assigned role (no client escalation)', () => {
+      // Roles cannot be switched from the browser: the session is the only source.
+      expect(Rbac.canRoleChangeFromClient()).toBe(false);
 
-      Rbac.switchRole('guide');
-      expect(Rbac.getSession().role).toBe('guide');
-      expect(Rbac.hasPermission('canCreateGroup')).toBe(true);
+      const asHiker = { canCreateGroup: canRole('hiker', 'canCreateGroup'), sos: canRole('hiker', 'canTriggerSOS') };
+      expect(asHiker).toEqual({ canCreateGroup: false, sos: true });
+
+      const asGuide = { canCreateGroup: canRole('guide', 'canCreateGroup') };
+      expect(asGuide.canCreateGroup).toBe(true);
+
+      // A rescuer holds SAR access, but it stays closed until MFA is confirmed.
+      expect(canRole('rescuer', 'canAccessSARAI')).toBe(false);
+      expect(canRole('rescuer', 'canAccessSARAI', { isMfaVerified: true })).toBe(true);
     });
 
     it('requires and validates 6-digit MFA for rescuer role', () => {
-      Rbac.switchRole('rescuer');
-      const session = Rbac.getSession();
-      expect(session.role).toBe('rescuer');
+      expect(ROLE_PERMISSIONS.rescuer.requiresMfa).toBe(true);
+      expect(Rbac.getSession().role).toBe('hiker');
 
       // Valid 6-digit code
       const verified = Rbac.verifyMfa('654321');
@@ -147,8 +155,24 @@ describe('Resilience, OCC, RBAC & Transport Integration Tests', () => {
       expect(invalidResult).toBe(false);
     });
 
-    it('supports anonymous guest sign-in and seamless account linking', () => {
-      Rbac.signInAnonymously('Таёжный гость');
+    it('applies a server session and supports seamless account linking', () => {
+      const applied = Rbac.applyServerSession({
+        user: {
+          id: 'anon_test_guest',
+          email: null,
+          displayName: 'Таёжный гость',
+          role: 'guide',
+          isAnonymous: true,
+          isMfaVerified: false,
+        },
+        accessToken: 'signed.jwt.value',
+        accessTokenExpiresAt: Date.now() + 900_000,
+        refreshTokenExpiresAt: Date.now() + 86_400_000,
+      });
+      expect(applied.isAnonymous).toBe(true);
+      expect(applied.displayName).toBe('Таёжный гость');
+      expect(applied.role).toBe('guide');
+
       const anonSession = Rbac.getSession();
       expect(anonSession.isAnonymous).toBe(true);
       expect(anonSession.displayName).toBe('Таёжный гость');
@@ -161,11 +185,23 @@ describe('Resilience, OCC, RBAC & Transport Integration Tests', () => {
       expect(linkedSession.provider).toBe('google');
     });
 
-    it('clears session securely on sign-out', () => {
-      Rbac.signIn('guide@mountains.ru', 'Инструктор Сергей', 'guide');
+    it('clears session securely on sign-out', async () => {
+      Rbac.applyServerSession({
+        user: {
+          id: 'usr_guide_1',
+          email: 'guide@mountains.ru',
+          displayName: 'Инструктор Сергей',
+          role: 'guide',
+          isAnonymous: false,
+          isMfaVerified: true,
+        },
+        accessToken: 'signed.jwt.value',
+        accessTokenExpiresAt: Date.now() + 900_000,
+        refreshTokenExpiresAt: Date.now() + 86_400_000,
+      });
       expect(Rbac.getSession().isAnonymous).toBe(false);
 
-      Rbac.signOut();
+      await Rbac.signOut();
       expect(Rbac.getSession().isAnonymous).toBe(true);
       expect(Rbac.getSession().role).toBe('hiker');
     });

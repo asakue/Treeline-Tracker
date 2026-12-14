@@ -67,3 +67,56 @@ sequenceDiagram
 При редактировании учетной карточки в `src/views/profile-page.tsx` применяется строгая клиентская и серверная валидация:
 - **Email:** проверка синтаксиса адреса и доменной части, отклонение некорректных символов и пробелов;
 - **Телефон и экстренный контакт:** строгая проверка формата номера (поддержка международного префикса `+` и стандартных разделителей, валидация допустимой длины по E.164).
+
+---
+
+## 5. Контур Next.js: сессионная аутентификация (v0.6.1)
+
+До версии 0.6.1 Route Handlers Next.js (`src/app/api/*`) проверяли личность некорректно: принимался base64-JSON в `Authorization`, а также заголовки `x-user-id` / `x-user-role`. Это позволяло подделать роль `admin` или `rescuer` обычным `curl`. Контур переписан (см. `ADR-013`), исходные дефекты зафиксированы в `docs/00-audit/audit-v0.6.0-findings.md` (P0-1, P0-3).
+
+### 5.1. Где что находится
+
+| Слой | Файлы | Ответственность |
+| --- | --- | --- |
+| Домен | `src/core/security/auth/auth-service.ts` | register / login / guest / refresh / logout / reset / `resolveAccessToken` |
+| Токены | `src/core/security/auth/tokens.ts` | HS256 JWT (issuer `treeline-tracker`, audience `treeline-api`, TTL 15 мин), refresh 256-бит |
+| Пароли | `src/core/security/auth/password.ts` | Argon2id (m=64 MiB, t=3, p=1), scrypt fallback (N=2^16) |
+| Порты | `src/core/security/auth/auth-store.ts` | интерфейс `AuthStore` + `InMemoryAuthStore` |
+| Cookie | `src/core/security/auth/cookies.ts` | `treeline_access` (Path=/), `treeline_refresh` (Path=/api/auth), `HttpOnly`, `SameSite=Lax`, `Secure` в production |
+| Клиент | `src/core/security/auth/session-client.ts` | вызовы `/api/auth/*`, single-flight refresh, access-токен только в памяти |
+| Адаптеры | `src/infrastructure/auth/*` | файловое хранилище, сборка из env, `authenticateRequest()` |
+| HTTP | `src/app/api/auth/**/route.ts` | валидация Zod, rate limit, cookie, стабильный JSON-контракт |
+
+### 5.2. Эндпоинты
+
+| Метод и путь | Назначение | Коды |
+| --- | --- | --- |
+| `POST /api/auth/register` | регистрация + сессия | `201`, `400`, `403 FORBIDDEN_ROLE`, `409 EMAIL_TAKEN` |
+| `POST /api/auth/login` | вход по паролю | `200`, `401 INVALID_CREDENTIALS`, `429 ACCOUNT_LOCKED` |
+| `POST /api/auth/guest` | подписанная гостевая сессия | `201`, `400` |
+| `GET /api/auth/session` | текущая личность | `200`, `401 SESSION_INVALID` |
+| `POST /api/auth/refresh` | ротация refresh + новый access | `200`, `401 SESSION_INVALID` (в т.ч. при повторном использовании токена) |
+| `POST /api/auth/logout` | отзыв сессии (`allDevices` опционально) | `200` |
+| `POST /api/auth/password/request-reset` | запрос восстановления | всегда `202` (без раскрытия существования аккаунта) |
+| `POST /api/auth/password/reset` | смена пароля по одноразовому токену | `200`, `400 INVALID_RESET_TOKEN` |
+
+### 5.3. Проверка запроса
+
+`authenticateRequest(req, { requiredRole })` (`src/infrastructure/auth/request-authenticator.ts`):
+1. Берёт JWT из `Authorization: Bearer` **или** из cookie `treeline_access`.
+2. Проверяет подпись, `alg = HS256`, issuer, audience, срок действия (допуск 5 с).
+3. Для cookie-запросов с небезопасным методом проверяет `Sec-Fetch-Site` / `Origin` → иначе `403 CSRF_REJECTED`.
+4. Сверяет аккаунт в хранилище (деактивация закрывает доступ немедленно).
+5. Применяет матрицу ролей; иначе `403 FORBIDDEN`.
+
+Никаких fallback-ветвей, кроме явного `allowAnonymous` для публичных read-only маршрутов, нет.
+
+### 5.4. Переменные окружения
+
+`AUTH_JWT_SECRET` (обязателен в production, ≥ 32 символов), `AUTH_JWT_SECRET_PREVIOUS` (ротация), `TREELINE_DATA_DIR` (по умолчанию `.data/`), `AUTH_ALLOW_ROLE_SELECTION`, `AUTH_BOOTSTRAP_FIRST_ADMIN`, `AUTH_RESET_DELIVERY` (`console` | `none`), `AUTH_COOKIE_SECURE`. Полный шаблон — `.env.example`.
+
+### 5.5. Известные ограничения
+
+- TOTP-MFA в Next-контуре пока UI-уровень (`isMfaVerified` — claim). Express-контур с реальной проверкой TOTP — `backend/src/auth/`.
+- Хранилище — JSON-файл одного процесса; для нескольких реплик нужен SQL-адаптер порта `AuthStore`.
+- REST-слой Next.js по-прежнему использует `src/lib/server-db.ts` (in-memory) — это отдельный дефект P0-2 из аудита, не относящийся к аутентификации.

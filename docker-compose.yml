@@ -1,4 +1,17 @@
-version: '3.8'
+# =============================================================================
+# Treeline Tracker — self-hosted stack
+#
+# ПОРЯДОК ПЕРВОГО ЗАПУСКА (секреты обязательны, дефолтов нет):
+#   1. cp .env.example .env и заполните:
+#        POSTGRES_PASSWORD, JWT_SECRET, JWT_REFRESH_SECRET, AUTH_JWT_SECRET,
+#        CORS_ORIGINS, MQTT_PASSWORD
+#      Сгенерировать секрет: node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+#   2. sh scripts/mosquitto-setup.sh     # создаёт mosquitto/passwd (без него брокер не стартует)
+#   3. docker compose up -d --build
+#
+# Безопасные умолчания: наружу публикуются только приложение (3000) и API (4000);
+# PostgreSQL и MQTT доступны лишь внутри compose-сети, MQTT требует пароль и ACL.
+# =============================================================================
 
 services:
   postgres:
@@ -7,10 +20,11 @@ services:
     restart: always
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-treeline}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-treeline_secure_pass_2026}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Задайте POSTGRES_PASSWORD в .env — дефолтного пароля нет}
       POSTGRES_DB: ${POSTGRES_DB:-treeline_tracker}
-    ports:
-      - "5432:5432"
+    # Порт наружу НЕ публикуется: psql доступен через `docker compose exec postgres psql`.
+    expose:
+      - "5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./backend/schema.sql:/docker-entrypoint-initdb.d/init.sql:ro
@@ -24,12 +38,30 @@ services:
     image: eclipse-mosquitto:2.0
     container_name: treeline-mosquitto
     restart: always
+    # Fail fast with a clear message instead of silently running an open broker.
+    command:
+      - sh
+      - -c
+      - |
+        if [ ! -s /mosquitto/config/passwd ]; then
+          echo "MQTT: нет /mosquitto/config/passwd — выполните scripts/mosquitto-setup.sh" >&2
+          exit 1
+        fi
+        exec mosquitto -c /mosquitto/config/mosquitto.conf
     ports:
-      - "1883:1883"
-      - "9001:9001"
+      # WebSockets только на loopback: наружу выпускайте через reverse proxy с TLS.
+      - "127.0.0.1:9001:9001"
     volumes:
-      - ./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto:/mosquitto/config:ro
       - mosquitto_data:/mosquitto/data
+    healthcheck:
+      test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -u \"$$MQTT_USERNAME\" -P \"$$MQTT_PASSWORD\" -t '$$SYS/broker/uptime' -C 1 -W 3 >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-treeline-mesh}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?Задайте MQTT_PASSWORD в .env}
 
   backend:
     build:
@@ -43,12 +75,17 @@ services:
       mqtt-broker:
         condition: service_started
     environment:
+      NODE_ENV: production
       PORT: 4000
-      DATABASE_URL: postgres://${POSTGRES_USER:-treeline}:${POSTGRES_PASSWORD:-treeline_secure_pass_2026}@postgres:5432/${POSTGRES_DB:-treeline_tracker}
-      JWT_SECRET: ${JWT_SECRET:-replace_with_64_char_secure_random_key_treeline}
-      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-replace_with_64_char_secure_refresh_key_treeline}
+      DATABASE_URL: postgres://${POSTGRES_USER:-treeline}:${POSTGRES_PASSWORD:?}@postgres:5432/${POSTGRES_DB:-treeline_tracker}
+      # Секреты подписи сессий Express-контура (>= 32 символов), без дефолтов.
+      JWT_SECRET: ${JWT_SECRET:?Задайте JWT_SECRET (>= 32 символов) в .env}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:?Задайте JWT_REFRESH_SECRET (>= 32 символов) в .env}
+      # Явный allowlist origin'ов фронтенда; «*» в production отклоняется на старте.
+      CORS_ORIGINS: ${CORS_ORIGINS:?Задайте CORS_ORIGINS, например http://localhost:3000}
       MQTT_BROKER_URL: mqtt://mqtt-broker:1883
-      CORS_ORIGIN: ${CORS_ORIGIN:-*}
+      MQTT_USERNAME: ${MQTT_USERNAME:-treeline-mesh}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:?}
     ports:
       - "4000:4000"
 
@@ -61,12 +98,26 @@ services:
     depends_on:
       - backend
     environment:
+      NODE_ENV: production
       PORT: 3000
-      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:4000/api/v1}
-      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:4000/ws}
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-}
+      # Session signing key for the Next.js auth contour (>= 32 chars).
+      # Required in production: generate with
+      #   node -e "console.log(require('crypto').randomBytes(48).toString('base64url'))"
+      AUTH_JWT_SECRET: ${AUTH_JWT_SECRET:?Задайте AUTH_JWT_SECRET (>= 32 символов) в .env}
+      AUTH_JWT_SECRET_PREVIOUS: ${AUTH_JWT_SECRET_PREVIOUS:-}
+      AUTH_ALLOW_ROLE_SELECTION: ${AUTH_ALLOW_ROLE_SELECTION:-false}
+      AUTH_BOOTSTRAP_FIRST_ADMIN: ${AUTH_BOOTSTRAP_FIRST_ADMIN:-true}
+      AUTH_RESET_DELIVERY: ${AUTH_RESET_DELIVERY:-none}
+      # auth-store.json (аккаунты, сессии) + server-data.json (группы, маршруты, SOS)
+      TREELINE_DATA_DIR: /app/.data
+    volumes:
+      - auth_data:/app/.data
     ports:
       - "3000:3000"
 
 volumes:
   postgres_data:
   mosquitto_data:
+  auth_data:

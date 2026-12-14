@@ -10,6 +10,7 @@ import { GroupSchema } from '../domain/schemas';
 import { Rbac } from '../security/rbac-service';
 import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch, safeParseJson, toApiUrl } from '@/shared/lib/resilient-fetch';
+import { formatCoordinates } from '../domain/geo';
 
 const STORAGE_KEY = 'hiker_groups_data';
 
@@ -253,13 +254,12 @@ export class LocalStorageGroupRepository implements IGroupRepository {
 
     const updatedHikers = group.hikers.map((hiker) => {
       if (hiker.id === memberId) {
-        const latDir = location.latitude >= 0 ? 'с.ш.' : 'ю.ш.';
-        const lonDir = location.longitude >= 0 ? 'в.д.' : 'з.д.';
-        const formattedCoords = `${Math.abs(location.latitude).toFixed(4)}° ${latDir}, ${Math.abs(location.longitude).toFixed(4)}° ${lonDir}`;
-
         return {
           ...hiker,
-          coords: formattedCoords,
+          // Numeric coordinates stay the source of truth; the label is derived from them.
+          latitude: location.latitude,
+          longitude: location.longitude,
+          coords: formatCoordinates(location.latitude, location.longitude),
           battery: location.batteryLevel !== undefined ? location.batteryLevel : hiker.battery,
           lastLocation: location,
           lastUpdate: 'только что',

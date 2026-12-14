@@ -52,10 +52,11 @@ export function calculateBearing(
  * Formats decimal degrees into standard Russian navigational format:
  * e.g., "43.3550° с.ш., 42.4392° в.д."
  */
-export function formatCoordinates(lat: number, lon: number): string {
+export function formatCoordinates(lat: number, lon: number, precision = 4): string {
   const latDir = lat >= 0 ? 'с.ш.' : 'ю.ш.';
   const lonDir = lon >= 0 ? 'в.д.' : 'з.д.';
-  return `${Math.abs(lat).toFixed(4)}° ${latDir}, ${Math.abs(lon).toFixed(4)}° ${lonDir}`;
+  const digits = Math.min(Math.max(Math.trunc(precision), 0), 8);
+  return `${Math.abs(lat).toFixed(digits)}° ${latDir}, ${Math.abs(lon).toFixed(digits)}° ${lonDir}`;
 }
 
 /**

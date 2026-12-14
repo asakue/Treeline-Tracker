@@ -3,6 +3,9 @@ import path from 'path';
 
 const nextConfig: NextConfig = {
   transpilePackages: ['@treeline/lora-mesh'],
+  // Argon2id ships as an optional native binary: keep it external so Next does not try to bundle it.
+  // When it cannot be loaded, password hashing transparently falls back to scrypt.
+  serverExternalPackages: ['argon2'],
   outputFileTracingRoot: path.join(__dirname),
   output: 'standalone',
   typescript: {

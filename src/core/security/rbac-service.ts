@@ -9,6 +9,17 @@
 
 import { UserRole } from '../domain/types';
 import { AuditLogger } from '../transport/audit-logger';
+import {
+  ensureSession,
+  getAuthorizationHeader,
+  refreshSession as refreshServerSession,
+  signInWithPassword,
+  signOut as signOutOnServer,
+  signUpWithPassword,
+  startGuestSession,
+  type ServerSession,
+  type ServerSessionUser,
+} from './auth/session-client';
 
 export interface AuthSession {
   uid: string;
@@ -23,80 +34,30 @@ export interface AuthSession {
 
 const SESSION_STORAGE_KEY = 'treeline_auth_session';
 
-export const ROLE_PERMISSIONS: Record<
-  UserRole,
-  {
-    label: string;
-    description: string;
-    canCreateGroup: boolean;
-    canEditGroup: boolean;
-    canDrawRoute: boolean;
-    canTriggerSOS: boolean;
-    canViewAllTelemetries: boolean;
-    canAcknowledgeEmergency: boolean;
-    canAccessSARAI: boolean;
-    canAccessChaosSimulator: boolean;
-    canViewAuditLog: boolean;
-    requiresMfa: boolean;
-  }
-> = {
-  hiker: {
-    label: 'Турист (Hiker)',
-    description: 'Участник похода: просмотр трека, отправка координат, SOS и чат',
-    canCreateGroup: false,
-    canEditGroup: false,
-    canDrawRoute: false,
-    canTriggerSOS: true,
-    canViewAllTelemetries: false,
-    canAcknowledgeEmergency: false,
-    canAccessSARAI: false,
-    canAccessChaosSimulator: false,
-    canViewAuditLog: false,
-    requiresMfa: false,
-  },
-  guide: {
-    label: 'Инструктор (Guide)',
-    description: 'Руководитель группы: создание экспедиций, добавление участников, маршруты',
-    canCreateGroup: true,
-    canEditGroup: true,
-    canDrawRoute: true,
-    canTriggerSOS: true,
-    canViewAllTelemetries: false,
-    canAcknowledgeEmergency: true,
-    canAccessSARAI: false,
-    canAccessChaosSimulator: true,
-    canViewAuditLog: true,
-    requiresMfa: false,
-  },
-  rescuer: {
-    label: 'Спасатель (Rescuer)',
-    description: 'Сотрудник ПСО / МЧС: приём SOS, ИИ-расчёт секторов поиска (SAR), диспетчеризация',
-    canCreateGroup: false,
-    canEditGroup: false,
-    canDrawRoute: true,
-    canTriggerSOS: true,
-    canViewAllTelemetries: true,
-    canAcknowledgeEmergency: true,
-    canAccessSARAI: true,
-    canAccessChaosSimulator: true,
-    canViewAuditLog: true,
-    requiresMfa: true,
-  },
-  admin: {
-    label: 'Администратор (Admin)',
-    description: 'Полный доступ: управление ролями, аудит-лог, хаос-тестирование, шифрование',
-    canCreateGroup: true,
-    canEditGroup: true,
-    canDrawRoute: true,
-    canTriggerSOS: true,
-    canViewAllTelemetries: true,
-    canAcknowledgeEmergency: true,
-    canAccessSARAI: true,
-    canAccessChaosSimulator: true,
-    canViewAuditLog: true,
-    requiresMfa: true,
-  },
-};
+/**
+ * LOCAL UI CACHE ONLY.
+ *
+ * `Rbac` renders the interface and hides actions a role cannot perform. It is NOT an
+ * authorization boundary: every mutation is re-checked on the server against the signature
+ * of the session JWT (`@/infrastructure/auth/request-authenticator`). The cached role is a
+ * hint for the UI, never a permission.
+ */
+
+// The capability matrix lives in `permissions.ts` so the interface, the documentation and the
+// tests share one definition. Re-exported here so existing imports keep working.
+export {
+  ROLE_ORDER,
+  ROLE_PERMISSIONS,
+  PERMISSION_LABELS,
+  MFA_GATED_PERMISSIONS,
+  describePermissions,
+  explainDenial,
+  rolesWith,
+} from './permissions';
+export { can as canRole } from './permissions';
+import { can as canPermission, describePermissions, ROLE_PERMISSIONS } from './permissions';
+import type { Permission, PermissionState } from './permissions';
+export type { Permission, PermissionState, RoleCapability } from './permissions';
 
 type SessionListener = (session: AuthSession) => void;
 
@@ -128,14 +89,16 @@ class RbacService {
       }
     }
 
+    // No fabricated role before the server session is known: the UI starts as an
+    // unprivileged anonymous visitor and is upgraded by `bootstrap()`.
     return {
-      uid: 'guest_' + Math.random().toString(36).substring(2, 9),
+      uid: 'pending',
       email: null,
       displayName: 'Гость (Турист)',
       isAnonymous: true,
-      role: 'guide', // Default to guide so developer has full creation tools immediately
+      role: 'hiker',
       isMfaVerified: false,
-      tokenExpiry: Date.now() + 3600 * 1000 * 24,
+      tokenExpiry: 0,
       provider: 'anonymous',
     };
   }
@@ -154,97 +117,119 @@ class RbacService {
     return { ...this.currentSession };
   }
 
+  /**
+   * Transport headers for the standalone Express backend.
+   *
+   * Same-origin calls to `/api/*` authenticate through the HttpOnly session cookie and need
+   * nothing here. Only a genuine, server-signed access token is ever attached: the previous
+   * unsigned base64 payload and the `x-user-role` escalation header are gone for good.
+   */
   public getAuthHeaders(): Record<string, string> {
-    const session = this.getSession();
-    const tokenPayload = {
-      uid: session.uid,
-      role: session.role,
-      displayName: session.displayName,
-      isMfaVerified: session.isMfaVerified,
-      timestamp: Date.now(),
-    };
-    let token = '';
-    try {
-      const jsonStr = JSON.stringify(tokenPayload);
-      if (typeof Buffer !== 'undefined') {
-        token = Buffer.from(jsonStr, 'utf-8').toString('base64');
-      } else {
-        const bytes = new TextEncoder().encode(jsonStr);
-        let binary = '';
-        for (let i = 0; i < bytes.length; i++) {
-          binary += String.fromCharCode(bytes[i]);
-        }
-        token = btoa(binary);
-      }
-    } catch {
-      token = session.uid;
-    }
+    return getAuthorizationHeader();
+  }
+
+  /** UI-gating helper: does the current role hold this capability right now? */
+  public hasPermission(permission: Permission): boolean {
+    return canPermission(this.currentSession.role, permission, {
+      isMfaVerified: this.currentSession.isMfaVerified,
+    });
+  }
+
+  /** Capability list for the profile and about screens. */
+  public getPermissions(): PermissionState[] {
+    return describePermissions(this.currentSession.role, {
+      isMfaVerified: this.currentSession.isMfaVerified,
+    });
+  }
+
+  /**
+   * Client-side role escalation is gone on purpose.
+   *
+   * Roles are assigned by the server ( honours AUTH_ALLOW_ROLE_SELECTION,
+   * admins change them through the audit trail). Letting the browser pick its own role made the
+   * interface show screens the server would reject (audit item P1-3/P2 RBAC).
+   */
+  public canRoleChangeFromClient(): false {
+    return false;
+  }
+
+
+  /** Applies a session handed back by `/api/auth/*` to the local UI state. */
+  public applyServerSession(session: ServerSession): AuthSession {
+    this.currentSession = RbacService.fromServerUser(session.user);
+    this.persistSession();
+    return this.getSession();
+  }
+
+  private static fromServerUser(user: ServerSessionUser): AuthSession {
     return {
-      'Authorization': `Bearer ${token}`,
-      'x-user-id': session.uid,
-      'x-user-role': session.role,
+      uid: user.id,
+      email: user.email,
+      displayName: user.displayName,
+      isAnonymous: user.isAnonymous,
+      role: user.role,
+      isMfaVerified: user.isMfaVerified,
+      tokenExpiry: Date.now() + 15 * 60 * 1000,
+      provider: user.isAnonymous ? 'anonymous' : 'password',
     };
   }
 
-  public hasPermission(permission: keyof typeof ROLE_PERMISSIONS['hiker']): boolean {
-    const roleConfig = ROLE_PERMISSIONS[this.currentSession.role];
-    if (!roleConfig) return false;
-
-    if (roleConfig.requiresMfa && !this.currentSession.isMfaVerified) {
-      if (permission === 'canViewAllTelemetries' || permission === 'canAccessSARAI') {
-        return false;
-      }
+  /**
+   * Restores the session from the server (HttpOnly cookie → verified JWT) or opens a signed
+   * guest session when none is valid. Runs once on application mount.
+   */
+  public async bootstrap(): Promise<AuthSession> {
+    const session = await ensureSession();
+    if (!session) {
+      AuditLogger.log('AUTH', '[СЕССИЯ] Серверная сессия недоступна, работа в локальном режиме');
+      return this.getSession();
     }
-
-    return !!roleConfig[permission];
-  }
-
-  public switchRole(newRole: UserRole) {
-    const prevRole = this.currentSession.role;
-    this.currentSession = {
-      ...this.currentSession,
-      role: newRole,
-      isMfaVerified: !ROLE_PERMISSIONS[newRole].requiresMfa,
-    };
-    this.persistSession();
-
     AuditLogger.log(
       'AUTH',
-      `[RBAC] Роль пользователя изменена с "${ROLE_PERMISSIONS[prevRole].label}" на "${ROLE_PERMISSIONS[newRole].label}"`
+      session.user.isAnonymous
+        ? `[АУТЕНТИФИКАЦИЯ] Подписанная гостевая сессия ${session.user.id}`
+        : `[СЕССИЯ] Восстановлена сессия ${session.user.id}`
     );
+    return this.applyServerSession(session);
   }
 
-  public signInAnonymously(displayName = 'Анонимный турист') {
-    this.currentSession = {
-      uid: 'anon_' + Date.now(),
-      email: null,
-      displayName,
-      isAnonymous: true,
-      role: 'hiker',
-      isMfaVerified: false,
-      tokenExpiry: Date.now() + 3600 * 1000 * 24,
-      provider: 'anonymous',
-    };
-    this.persistSession();
-    AuditLogger.log('AUTH', `[АУТЕНТИФИКАЦИЯ] Выполнен анонимный гостевой вход: ${this.currentSession.uid}`);
-  }
-
-  public signIn(email: string, displayName: string, role: UserRole = 'guide') {
-    this.currentSession = {
-      uid: 'usr_' + Math.abs(email.split('').reduce((a, b) => (a << 5) - a + b.charCodeAt(0), 0)),
-      email,
-      displayName,
-      isAnonymous: false,
-      role,
-      isMfaVerified: !ROLE_PERMISSIONS[role].requiresMfa,
-      tokenExpiry: Date.now() + 3600 * 1000 * 24,
-      provider: email.includes('@gmail') ? 'google' : 'password',
-    };
-    this.persistSession();
+  /** Password sign-in against the server. Throws `SessionError` with a user-facing message. */
+  public async signIn(email: string, password: string): Promise<AuthSession> {
+    const session = await signInWithPassword(email, password);
+    const applied = this.applyServerSession(session);
     AuditLogger.log(
       'AUTH',
-      `[АУТЕНТИФИКАЦИЯ] Успешный вход пользователя ${email} (${ROLE_PERMISSIONS[role].label})`
+      `[АУТЕНТИФИКАЦИЯ] Успешный вход ${email} (${ROLE_PERMISSIONS[applied.role].label})`
     );
+    return applied;
+  }
+
+  /** Server-side registration; opens a session on success. */
+  public async signUp(input: {
+    email: string;
+    password: string;
+    displayName?: string;
+    role?: UserRole;
+  }): Promise<AuthSession> {
+    const session = await signUpWithPassword(input);
+    AuditLogger.log('AUTH', `[РЕГИСТРАЦИЯ] Создан аккаунт ${input.email}`);
+    return this.applyServerSession(session);
+  }
+
+  /** Signed anonymous session (callsign-based). Never grants privileged roles. */
+  public async signInAsGuest(displayName: string, role: UserRole = 'hiker'): Promise<AuthSession> {
+    const session = await startGuestSession({
+      displayName,
+      role: role === 'guide' ? 'guide' : 'hiker',
+    });
+    AuditLogger.log('AUTH', `[АУТЕНТИФИКАЦИЯ] Гостевая сессия: ${session.user.displayName}`);
+    return this.applyServerSession(session);
+  }
+
+  /** Rotates the access token through the refresh cookie. Returns null if the session ended. */
+  public async refresh(): Promise<AuthSession | null> {
+    const session = await refreshServerSession();
+    return session ? this.applyServerSession(session) : null;
   }
 
   public linkAccount(email: string, displayName: string) {
@@ -279,29 +264,39 @@ class RbacService {
     return false;
   }
 
-  public signOut() {
+  /** Ends the session on the server (revokes the refresh token) and clears local UI state. */
+  public async signOut(allDevices = false): Promise<AuthSession> {
     AuditLogger.log('AUTH', `[СЕССИЯ] Завершение сеанса пользователя ${this.currentSession.displayName}`);
+    await signOutOnServer(allDevices);
     if (this.isClient()) {
       localStorage.removeItem(SESSION_STORAGE_KEY);
     }
     this.currentSession = {
-      uid: 'guest_' + Math.random().toString(36).substring(2, 9),
+      uid: 'pending',
       email: null,
       displayName: 'Гость (Турист)',
       isAnonymous: true,
       role: 'hiker',
       isMfaVerified: false,
-      tokenExpiry: Date.now() + 3600 * 1000 * 24,
+      tokenExpiry: 0,
       provider: 'anonymous',
     };
     this.persistSession();
+    return this.getSession();
   }
 
-  public subscribe(listener: SessionListener): () => void {
+  /**
+   * Arrow property on purpose: callers pass this straight into
+   * `useSyncExternalStore(Rbac.subscribe, …)`, and a prototype method would lose `this`
+   * (that produced "Cannot read properties of undefined (reading 'listeners')").
+   */
+  public readonly subscribe = (listener: SessionListener): (() => void) => {
     this.listeners.add(listener);
     listener(this.currentSession);
-    return () => this.listeners.delete(listener);
-  }
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
 }
 
 export const Rbac = new RbacService();

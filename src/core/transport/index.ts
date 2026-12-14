@@ -1,4 +1,5 @@
 export * from './interfaces';
+export * from './mesh-link';
 export * from './audit-logger';
 export * from './chaos-simulator';
 export * from './offline-queue';

@@ -76,7 +76,9 @@ describe('Emergency SOS REST API Integration Tests', () => {
     expect(res.body.data.status).toBe('ACTIVE');
     expect(res.body.data.senderId).toBe(hikerUser.id);
     expect(res.body.data.broadcasted).toBe(true);
-    expect(res.headers['x-ratelimit-bypass']).toBe('EMERGENCY_PRIORITY_SOS');
+    // Distress traffic runs on a dedicated high-burst tier, not an unlimited bypass.
+    expect(res.headers['x-ratelimit-limit']).toBe('600');
+    expect(res.headers['x-ratelimit-bypass']).toBeUndefined();
   });
 
   it('triggers anonymous SOS without authentication', async () => {

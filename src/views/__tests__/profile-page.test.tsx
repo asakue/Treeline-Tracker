@@ -5,7 +5,7 @@ import React from 'react';
 import { ProfilePage } from '@/views/profile-page';
 import type { AppUserProfile } from '@/entities/app';
 import * as identityManager from '@/core/security/identity-manager';
-import { routeRepository } from '@/core/repositories';
+import { routeRepository } from '@/infrastructure/repositories';
 
 // Mock theme hook
 vi.mock('next-themes', () => ({
@@ -25,7 +25,7 @@ vi.mock('@/core/security/identity-manager', () => ({
 }));
 
 // Mock route repository
-vi.mock('@/core/repositories', () => ({
+vi.mock('@/infrastructure/repositories', () => ({
   routeRepository: {
     getRoutes: vi.fn().mockResolvedValue([]),
   },

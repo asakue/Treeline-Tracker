@@ -8,7 +8,7 @@ import { Label } from '@/shared/ui/primitives/label';
 import { Checkbox } from '@/shared/ui/forms/checkbox';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac } from '@/core/security/rbac-service';
-import type { UserRole } from '@/core/domain/types';
+import { SessionError } from '@/core/security/auth/session-client';
 
 interface SignInFormProps {
   onSuccess: () => void;
@@ -36,58 +36,44 @@ export function SignInForm({ onSuccess, onSwitchToSignUp, onSwitchToReset }: Sig
     setIsLoading(true);
 
     try {
-      // 1. Try to authenticate against local/remote backend API if reachable
-      const response = await fetch('/api/v1/auth/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email.trim(), password }),
-      }).catch(() => null);
-
-      if (response && response.ok) {
-        const data = await response.json();
-        if (data.tokens) {
-          localStorage.setItem('treeline_access_token', data.tokens.accessToken);
-          localStorage.setItem('treeline_refresh_token', data.tokens.refreshToken);
-        }
-        const user = data.user || {};
-        Rbac.signIn(
-          email.trim(),
-          user.displayName || email.split('@')[0],
-          (user.role as UserRole) || 'hiker'
-        );
-      } else {
-        // Offline / fallback sign-in
-        const role: UserRole = email.includes('admin')
-          ? 'admin'
-          : email.includes('rescuer') || email.includes('mchs')
-          ? 'rescuer'
-          : email.includes('guide')
-          ? 'guide'
-          : 'hiker';
-
-        Rbac.signIn(email.trim(), email.split('@')[0], role);
-      }
+      // Credentials are verified server-side (Argon2id) and the session is stored in an
+      // HttpOnly cookie. The role comes from the verified token only — never from the e-mail.
+      const session = await Rbac.signIn(email.trim(), password);
 
       toast({
         title: 'Успешная авторизация',
-        description: `Добро пожаловать в Дозор, ${email.split('@')[0]}!`,
+        description: `Добро пожаловать в Дозор, ${session.displayName}!`,
       });
       onSuccess();
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Ошибка входа в систему');
+    } catch (error) {
+      const message =
+        error instanceof SessionError
+          ? error.message
+          : 'Сервис аутентификации недоступен. Попробуйте позже.';
+      setErrorMsg(message);
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleGuestLogin = () => {
+  const handleGuestLogin = async () => {
     const guestId = Math.floor(1000 + Math.random() * 9000);
-    Rbac.signInAnonymously(`Позывной-${guestId}`);
-    toast({
-      title: 'Автономный режим',
-      description: `Активирован гостевой профиль Позывной-${guestId}`,
-    });
-    onSuccess();
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      await Rbac.signInAsGuest(`Позывной-${guestId}`, 'guide');
+      toast({
+        title: 'Автономный режим',
+        description: `Активирован гостевой профиль Позывной-${guestId}`,
+      });
+      onSuccess();
+    } catch (error) {
+      setErrorMsg(
+        error instanceof SessionError ? error.message : 'Не удалось открыть гостевой профиль'
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (

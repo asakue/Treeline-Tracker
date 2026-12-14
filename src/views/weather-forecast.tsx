@@ -45,6 +45,7 @@ import {
 import { ScrollArea, ScrollBar } from '@/shared/ui/primitives/scroll-area';
 import { cn } from '@/shared/lib/utils';
 import { useAppContext } from '@/entities/app';
+import { toPosition } from '@/core/domain/member-position';
 
 interface HourlyPoint {
   time: string;
@@ -153,16 +154,6 @@ function getAlpineHazard(snapshot: WeatherSnapshot): {
   };
 }
 
-function parseCoords(coords?: string): [number, number] | null {
-  if (!coords) return null;
-  const matches = coords.match(/[-+]?\d*\.?\d+/g);
-  if (matches && matches.length >= 2) {
-    const lat = parseFloat(matches[0]);
-    const lon = parseFloat(matches[1]);
-    if (!Number.isNaN(lat) && !Number.isNaN(lon)) return [lat, lon];
-  }
-  return null;
-}
 
 function buildFallbackSnapshot(name: string, lat: number, lon: number): WeatherSnapshot {
   return {
@@ -217,17 +208,13 @@ export default function WeatherForecast() {
       groupsHook?.groups?.find((g) => g.id === activeGroupId) ||
       groupsHook?.groups?.[0];
     if (grp) {
-      const hiker = grp.hikers?.find((h) => h.lastLocation || h.coords);
-      if (hiker?.lastLocation) {
+      const hikerPosition = grp.hikers?.map((h) => toPosition(h)).find((p) => p !== null);
+      if (hikerPosition) {
         return {
           label: grp.location || grp.name,
-          lat: hiker.lastLocation.latitude,
-          lon: hiker.lastLocation.longitude,
+          lat: hikerPosition.latitude,
+          lon: hikerPosition.longitude,
         };
-      }
-      const parsed = parseCoords(hiker?.coords);
-      if (parsed) {
-        return { label: grp.location || grp.name, lat: parsed[0], lon: parsed[1] };
       }
     }
     const firstRoute = routesHook?.routes?.[0];

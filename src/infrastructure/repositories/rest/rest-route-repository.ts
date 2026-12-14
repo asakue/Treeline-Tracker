@@ -60,6 +60,8 @@ export class RestRouteRepository extends BaseRestRepository implements IRouteRep
   }
 
   async createRoute(route: Route): Promise<Route> {
+      // The server treats `version` as the precondition of the record we last read and
+      // increments it itself. Sending `version + 1` here used to defeat optimistic concurrency.
     const validated = RouteSchema.parse({
       ...route,
       isArchived: route.isArchived ?? false,
@@ -86,7 +88,7 @@ export class RestRouteRepository extends BaseRestRepository implements IRouteRep
   async updateRoute(route: Route): Promise<Route> {
     const validated = RouteSchema.parse({
       ...route,
-      version: (route.version || 1) + 1,
+      version: route.version,
       updatedAt: Date.now(),
     });
 

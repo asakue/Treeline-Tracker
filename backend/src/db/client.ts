@@ -9,7 +9,14 @@ import * as dotenv from 'dotenv';
 
 dotenv.config();
 
-const connectionString = process.env.DATABASE_URL || 'postgres://postgres:postgres@localhost:5432/treeline_db';
+// No default credentials in source: production must supply DATABASE_URL explicitly.
+const connectionString =
+  process.env.DATABASE_URL ??
+  (process.env.NODE_ENV === 'production' ? '' : 'postgres://localhost:5432/treeline_tracker');
+
+if (!connectionString) {
+  throw new Error('[db] DATABASE_URL обязателен в production');
+}
 
 // postgres.js connection pool configured for high concurrency
 export const queryClient = postgres(connectionString, {

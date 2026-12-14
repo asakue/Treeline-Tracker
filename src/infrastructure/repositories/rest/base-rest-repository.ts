@@ -3,6 +3,7 @@
  */
 
 import { Rbac } from '@/core/security/rbac-service';
+import { refreshSession, whenSessionReady } from '@/core/security/auth/session-client';
 
 export interface RequestOptions {
   timeoutMs?: number;
@@ -85,15 +86,27 @@ export abstract class BaseRestRepository {
     init: RequestInit = {},
     timeoutMs = this.defaultTimeoutMs
   ): Promise<T> {
+    // Never race the session cookie creation on a cold page load.
+    await whenSessionReady();
+
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
-      const response = await fetch(url, {
-        ...init,
-        signal: controller.signal,
-        headers: this.getAuthHeaders(init.headers as Record<string, string>),
-      });
+      const send = () =>
+        fetch(url, {
+          ...init,
+          signal: controller.signal,
+          headers: this.getAuthHeaders(init.headers as Record<string, string>),
+        });
+
+      let response = await send();
+
+      // Expired access token → rotate it once and replay the request.
+      if (response.status === 401) {
+        const rotated = await refreshSession();
+        if (rotated) response = await send();
+      }
 
       if (!response.ok) {
         let errMessage = `HTTP ${response.status}: ${response.statusText}`;

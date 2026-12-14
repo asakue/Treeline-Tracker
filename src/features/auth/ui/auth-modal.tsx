@@ -17,6 +17,7 @@ import { SessionSecurityCard } from './session-security-card';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';
 import { useToast } from '@/shared/ui/feedback/use-toast';
+import { cn } from '@/shared/lib/utils';
 
 interface AuthModalProps {
   open: boolean;
@@ -30,14 +31,6 @@ export function AuthModal({ open, onOpenChange, session, initialTab = 'signin' }
   const [activeTab, setActiveTab] = useState<string>(
     session.email ? 'session' : initialTab
   );
-
-  const handleRoleSwitch = (newRole: UserRole) => {
-    Rbac.switchRole(newRole);
-    toast({
-      title: 'Роль обновлена',
-      description: `Активирован оперативный профиль: ${ROLE_PERMISSIONS[newRole].label}`,
-    });
-  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -110,7 +103,7 @@ export function AuthModal({ open, onOpenChange, session, initialTab = 'signin' }
                 Оперативный профиль участника
               </span>
               <p className="text-[11px] text-muted-foreground">
-                Интерфейс приложения автоматически перестраивается под выбранную роль.
+                Роль назначается на сервере: браузер не может её выбрать. Ниже — что даёт каждая роль.
               </p>
             </div>
 
@@ -118,27 +111,35 @@ export function AuthModal({ open, onOpenChange, session, initialTab = 'signin' }
               {(['hiker', 'guide', 'rescuer', 'admin'] as UserRole[]).map((role) => {
                 const isSelected = session.role === role;
                 const meta = ROLE_PERMISSIONS[role];
+                const granted = Object.values(meta.permissions).filter(Boolean).length;
                 return (
-                  <button
-                    key={`role-select-${role}`}
-                    type="button"
-                    onClick={() => handleRoleSwitch(role)}
-                    className={`w-full p-2.5 rounded-md border text-left transition-all cursor-pointer ${
-                      isSelected
-                        ? 'border-primary bg-primary/10'
-                        : 'border-border/60 bg-background/50 hover:bg-accent/40'
-                    }`}
+                  <div
+                    key={`role-info-${role}`}
+                    aria-current={isSelected ? 'true' : undefined}
+                    data-testid={`role-card-${role}`}
+                    className={cn(
+                      'w-full p-2.5 rounded-md border text-left',
+                      isSelected ? 'border-primary bg-primary/10' : 'border-border/60 bg-background/50'
+                    )}
                   >
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                         {meta.label}
                       </span>
-                      {isSelected && <CheckCircle2 className="size-4 text-primary shrink-0" />}
+                      <span className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-[10px] font-mono text-muted-foreground">
+                          {granted} прав
+                        </span>
+                        {isSelected && <CheckCircle2 className="size-4 text-primary" />}
+                      </span>
                     </div>
                     <p className="text-[11px] text-muted-foreground mt-1 leading-snug">
                       {meta.description}
                     </p>
-                  </button>
+                    {meta.requiresMfa && (
+                      <p className="text-[10px] text-amber-500 mt-1">Требуется MFA для персональных данных</p>
+                    )}
+                  </div>
                 );
               })}
             </div>

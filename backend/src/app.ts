@@ -15,25 +15,41 @@ export interface AppConfig {
   repos: IRepositories;
   tokenService: TokenService;
   rateLimiter?: SlidingWindowRateLimiter;
-  corsOrigin?: string;
+  /**
+   * Explicit browser-origin allowlist. Defaults to the local frontend instead of `*`:
+   * an unconfigured deployment must never expose an authenticated API to every origin.
+   */
+  corsOrigins?: string[];
+}
+
+function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/$/, '');
 }
 
 export function createApp(config: AppConfig): Express {
   const app = express();
 
-  // 1. CORS Configuration
-  app.use(cors({
-    origin: config.corsOrigin || process.env.CORS_ORIGIN || '*',
-    credentials: true,
-    methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowedHeaders: [
-      'Content-Type',
-      'Authorization',
-      'X-Requested-With',
-      'X-Emergency-Priority',
-      'X-RateLimit-Bypass',
-    ],
-  }));
+  // 1. CORS Configuration — strict allowlist, no header-based privilege bypasses
+  const allowedOrigins = new Set((config.corsOrigins ?? ['http://localhost:3000']).map(normalizeOrigin));
+  const allowAnyOrigin = allowedOrigins.has('*');
+
+  app.use(
+    cors({
+      origin(origin, callback) {
+        // Same-origin requests and non-browser clients send no Origin header.
+        if (!origin) return callback(null, true);
+        const candidate = normalizeOrigin(origin);
+        if (allowAnyOrigin || allowedOrigins.has(candidate)) return callback(null, true);
+        // No CORS headers → the browser blocks the response; the request is never trusted.
+        return callback(null, false);
+      },
+      credentials: true,
+      methods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
+      allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin'],
+      exposedHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset', 'Retry-After'],
+      maxAge: 600,
+    })
+  );
 
   // 2. Request Parsers
   app.use(express.json({ limit: '10mb' }));

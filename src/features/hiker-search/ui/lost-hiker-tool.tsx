@@ -36,6 +36,12 @@ import {
 import { useAppContext } from '@/entities/app';
 import { Rbac } from '@/core/security/rbac-service';
 import type { UserRole } from '@/core/domain/types';
+import { formatCoordinates } from '@/core/domain/geo';
+import { toPosition } from '@/core/domain/member-position';
+
+/** Elbrus area — the demo operating region used when no group has a GPS fix yet. */
+const DEFAULT_SEARCH_LATITUDE = 43.355;
+const DEFAULT_SEARCH_LONGITUDE = 42.439;
 
 const formSchema = z.object({
   lastKnownLocation: z
@@ -81,10 +87,11 @@ export default function LostHikerTool() {
       return;
     }
 
-    const firstHiker = activeGroup.hikers?.[0];
-    const coords = firstHiker?.lastLocation
-      ? `${firstHiker.lastLocation.latitude.toFixed(4)}° с.ш., ${firstHiker.lastLocation.longitude.toFixed(4)}° в.д.`
-      : firstHiker?.coords || '43.3550° с.ш., 42.4390° в.д.';
+    const hikerPosition = activeGroup.hikers?.map((h) => toPosition(h)).find((p) => p !== null);
+    const coords = formatCoordinates(
+      hikerPosition?.latitude ?? DEFAULT_SEARCH_LATITUDE,
+      hikerPosition?.longitude ?? DEFAULT_SEARCH_LONGITUDE
+    );
 
     const matchingRoute = routes.find((r) => r.id === activeGroup.routeId);
     const routeDesc = matchingRoute

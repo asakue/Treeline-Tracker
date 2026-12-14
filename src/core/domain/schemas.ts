@@ -4,6 +4,7 @@
  */
 
 import { z } from 'zod';
+import { withNormalizedPosition } from './member-position';
 
 export const PrivacyModeSchema = z.enum(['NORMAL', 'REDUCED', 'STEALTH', 'EMERGENCY']);
 
@@ -19,6 +20,8 @@ export const GeoPointSchema = z.object({
   altitude: z.number().optional(),
 });
 
+export const DataSourceSchema = z.enum(['live', 'simulated']);
+
 export const LocationUpdateSchema = z.object({
   hikerId: z.string().min(1),
   timestamp: z.number().positive(),
@@ -31,23 +34,34 @@ export const LocationUpdateSchema = z.object({
   batteryLevel: z.number().min(0).max(100).optional(),
   privacyMode: PrivacyModeSchema.default('NORMAL'),
   isEmergency: z.boolean().optional(),
+  /** Demo data marker; the server store rejects `simulated` records. */
+  source: DataSourceSchema.optional(),
 });
 
-export const MemberSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().min(1),
-  avatar: z.string(),
-  role: z.enum(['LEADER', 'GUIDE', 'MEMBER', 'MEDIC']).optional(),
-  status: MemberStatusSchema,
-  battery: z.number().min(0).max(100),
-  coords: z.string(),
-  lastLocation: LocationUpdateSchema.optional(),
-  lastUpdate: z.string(),
-  lastUpdateTimestamp: z.number().default(() => Date.now()),
-  publicKey: z.string().optional(),
-  phone: z.string().optional(),
-  emergencyContact: z.string().optional(),
-});
+export const MemberSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().min(1),
+    avatar: z.string(),
+    role: z.enum(['LEADER', 'GUIDE', 'MEMBER', 'MEDIC']).optional(),
+    status: MemberStatusSchema,
+    battery: z.number().min(0).max(100),
+    /** Numeric position — the source of truth (see `member-position.ts`). */
+    latitude: z.number().min(-90).max(90).optional(),
+    longitude: z.number().min(-180).max(180).optional(),
+    /** Display label; legacy records carry only this and are migrated on parse. */
+    coords: z.string().optional(),
+    lastLocation: LocationUpdateSchema.optional(),
+    lastUpdate: z.string(),
+    lastUpdateTimestamp: z.number().default(() => Date.now()),
+    publicKey: z.string().optional(),
+    phone: z.string().optional(),
+    emergencyContact: z.string().optional(),
+    /** Demo data marker; the server store rejects `simulated` participants. */
+    source: DataSourceSchema.optional(),
+  })
+  // Migrates legacy label-only records to numeric coordinates and re-derives the label.
+  .transform((member) => withNormalizedPosition(member) as typeof member);
 
 export const GroupSchema = z.object({
   id: z.string().min(1),

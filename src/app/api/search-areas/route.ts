@@ -1,7 +1,11 @@
 import { GoogleGenAI, Type } from '@google/genai';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { enforceRateLimit, authenticateRequest } from '@/core/security/api-security';
+import { enforceRateLimit } from '@/core/security/api-security';
+import { authenticateRequest } from '@/infrastructure/auth/request-authenticator';
+
+/** Real model used only when `SAR_AI_MODE=live`; the previous id did not exist upstream. */
+const SAR_MODEL_ID = process.env.SAR_MODEL_ID ?? 'gemini-2.5-flash';
 
 const SearchAreaInputSchema = z.object({
   lastKnownLocation: z.string().min(1, 'Все поля обязательны для заполнения').max(300),
@@ -75,10 +79,10 @@ export async function POST(req: NextRequest) {
   const rateLimitResponse = enforceRateLimit(req, { limit: 20, windowMs: 60 * 1000 });
   if (rateLimitResponse) return rateLimitResponse;
 
-  const auth = authenticateRequest(req, {
+  const auth = await authenticateRequest(req, {
     requiredRole: ['guide', 'rescuer', 'admin'],
   });
-  if (!auth.authenticated && auth.response) return auth.response;
+  if (!auth.authenticated) return auth.response;
 
   let body: unknown;
   try {
@@ -107,8 +111,19 @@ export async function POST(req: NextRequest) {
     plannedRoute: sanitizePromptInput(inputValidation.data.plannedRoute),
   };
 
-  if (!process.env.GEMINI_API_KEY) {
-    return NextResponse.json({ success: true, data: getFallbackResponse(safeInput) });
+  // Simulation is the supported default (audit item P1-2): the heuristic planner answers with a
+  // deterministic polygon and says so explicitly. A real model is used only when an operator opts
+  // in with SAR_AI_MODE=live and provides a key.
+  if (process.env.SAR_AI_MODE !== 'live' || !process.env.GEMINI_API_KEY) {
+    return NextResponse.json({
+      success: true,
+      data: getFallbackResponse(safeInput),
+      meta: {
+        mode: 'simulated',
+        simulated: true,
+        note: 'Демонстрационный эвристический расчёт: модель не вызывалась',
+      },
+    });
   }
 
   try {
@@ -148,7 +163,7 @@ export async function POST(req: NextRequest) {
 
     const response = await Promise.race([
       ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: SAR_MODEL_ID,
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -185,13 +200,33 @@ export async function POST(req: NextRequest) {
       const parsed = JSON.parse(response.text.trim());
       const validatedOutput = SearchAreaOutputSchema.safeParse(parsed);
       if (validatedOutput.success) {
-        return NextResponse.json({ success: true, data: validatedOutput.data });
+        return NextResponse.json({
+          success: true,
+          data: validatedOutput.data,
+          meta: { mode: 'live', simulated: false, model: SAR_MODEL_ID },
+        });
       }
     }
 
-    return NextResponse.json({ success: true, data: getFallbackResponse(safeInput) });
+    return NextResponse.json({
+      success: true,
+      data: getFallbackResponse(safeInput),
+      meta: {
+        mode: 'simulated',
+        simulated: true,
+        note: 'Модель не вернула валидный ответ — использован эвристический расчёт',
+      },
+    });
   } catch (error) {
-    console.error('[SAR API] Gemini request failed, using resilient heuristic fallback:', error);
-    return NextResponse.json({ success: true, data: getFallbackResponse(safeInput) });
+    console.error('[SAR API] Planner request failed, using the heuristic fallback:', error);
+    return NextResponse.json({
+      success: true,
+      data: getFallbackResponse(safeInput),
+      meta: {
+        mode: 'simulated',
+        simulated: true,
+        note: 'Модель недоступна — использован эвристический расчёт',
+      },
+    });
   }
 }

@@ -11,9 +11,9 @@ import React, {
 } from 'react';
 import { useGroups } from '@/entities/group';
 import { useRoutes } from '@/entities/route';
-import { useHikerDataSimulation } from '@/entities/hiker';
 import { Rbac } from '@/core/security/rbac-service';
 import { AuditLogger } from '@/core/transport/audit-logger';
+import { wireMeshTransport } from '@/infrastructure/mesh/wire-mesh';
 import { resilientStorage } from '@/shared/lib/resilient-storage';
 import { resilientFetch, safeParseJson } from '@/shared/lib/resilient-fetch';
 
@@ -130,10 +130,35 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   const [userProfile, setUserProfile] = useState<AppUserProfile>(defaultProfile);
   const syncingProfileRef = useRef(false);
 
-  const simulatedHikers = useHikerDataSimulation();
+  // Demo participants are owned by `useGroups` (opt-in demo mode); nothing simulates data here.
   const groupsHook = useGroups();
   const routesHook = useRoutes();
-  const { updateGroupsWithSimulatedData } = groupsHook;
+
+  // Restore the signed server session (or open a guest one) and keep the access token fresh.
+  // The role used by the UI comes from this verified session, never from local storage alone.
+  useEffect(() => {
+    let active = true;
+    void Rbac.bootstrap().then(() => {
+      if (!active) return;
+    });
+
+    const refreshTimer = setInterval(() => {
+      void Rbac.refresh();
+    }, 12 * 60 * 1000);
+
+    const onVisible = () => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        void Rbac.refresh();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      active = false;
+      clearInterval(refreshTimer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   const loadLocalProfile = useCallback(() => {
     const parsed = resilientStorage.readJson<Record<string, unknown> | null>(
@@ -208,6 +233,8 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
   useEffect(() => {
     if (typeof window !== 'undefined') {
       loadLocalProfile();
+      // Attaches the real LoRa/MQTT mesh link (no-op when the broker URL is not configured).
+      wireMeshTransport();
     }
 
     const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -366,10 +393,6 @@ export const AppProvider = ({ children }: { children: ReactNode }) => {
         queuePendingSync();
       });
   }, []);
-
-  useEffect(() => {
-    updateGroupsWithSimulatedData(simulatedHikers);
-  }, [simulatedHikers, updateGroupsWithSimulatedData]);
 
   const [activeGroupId, setActiveGroupIdState] = useState<string | undefined>();
   const [drawingRoutePoints, setDrawingRoutePoints] = useState<[number, number][]>([]);

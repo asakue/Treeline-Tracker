@@ -1,9 +1,11 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo, useSyncExternalStore } from 'react';
 import type { Route } from '@/core/domain/types';
 import { routeRepository } from '@/infrastructure/repositories';
 import { resilientStorage } from '@/shared/lib/resilient-storage';
+import { demoMode } from '@/core/demo/demo-mode';
+import { createDemoRoutes } from '@/core/demo/demo-dataset';
 
 const ROUTES_STORAGE_KEY = 'hiker_routes_data';
 
@@ -139,10 +141,17 @@ export const useRoutes = () => {
     setArchivedRoutes([]);
   }, []);
 
+  // Demonstration routes are rendered in demo mode only and never reach the repository.
+  const demoEnabled = useSyncExternalStore(demoMode.subscribe, demoMode.isEnabled, () => false);
+  const visibleRoutes = useMemo(
+    () => (demoEnabled ? [...createDemoRoutes(), ...routes] : routes),
+    [demoEnabled, routes]
+  );
+
   return {
-    routes,
+    routes: visibleRoutes,
     archivedRoutes,
-    allRoutes: [...routes, ...archivedRoutes],
+    allRoutes: [...visibleRoutes, ...archivedRoutes],
     addRoute,
     updateRoute,
     archiveRoute,

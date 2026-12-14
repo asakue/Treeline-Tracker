@@ -54,6 +54,8 @@ export class RestGroupRepository extends BaseRestRepository implements IGroupRep
   }
 
   async createGroup(group: Group): Promise<Group> {
+      // The server treats `version` as the precondition of the record we last read and
+      // increments it itself. Sending `version + 1` here used to defeat optimistic concurrency.
     const validated = GroupSchema.parse(group);
 
     // Optimistic local update & window event dispatch
@@ -76,7 +78,7 @@ export class RestGroupRepository extends BaseRestRepository implements IGroupRep
   async updateGroup(group: Group): Promise<Group> {
     const validated = GroupSchema.parse({
       ...group,
-      version: (group.version || 1) + 1,
+      version: group.version,
       updatedAt: Date.now(),
     });
 

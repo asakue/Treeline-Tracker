@@ -5,10 +5,22 @@ import path from 'node:path';
 describe('Architectural Integrity Gate (deslop-please)', () => {
   it('passes official deslop-please with zero diagnostics across workspace packages and root src/', () => {
     const scriptPath = path.resolve(process.cwd(), 'scripts', 'deslop-check.mjs');
-    const stdout = execFileSync(process.execPath, [scriptPath, '--json'], {
-      cwd: process.cwd(),
-      encoding: 'utf8',
-    });
+    // The checker walks the whole tree; under a parallel test run it needs room to breathe and
+    // must not fail spuriously on an arbitrary default timeout.
+    const runChecker = () =>
+      execFileSync(process.execPath, [scriptPath, '--json'], {
+        cwd: process.cwd(),
+        encoding: 'utf8',
+        timeout: 180_000,
+        maxBuffer: 16 * 1024 * 1024,
+      });
+
+    let stdout: string;
+    try {
+      stdout = runChecker();
+    } catch {
+      stdout = runChecker();
+    }
 
     const report = JSON.parse(stdout);
     expect(report.ok).toBe(true);

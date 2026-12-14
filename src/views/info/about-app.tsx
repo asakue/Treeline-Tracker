@@ -33,6 +33,8 @@ import { Badge } from '@/shared/ui/primitives/badge';
 import { Button } from '@/shared/ui/primitives/button';
 import { ScrollArea } from '@/shared/ui/primitives/scroll-area';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/layout/tabs';
+import { RoleCapabilitiesPanel } from '@/features/auth/ui/role-capabilities';
+import { ROLE_ORDER, ROLE_PERMISSIONS } from '@/core/security/permissions';
 
 const coreCapabilities = [
   {
@@ -55,9 +57,9 @@ const coreCapabilities = [
   },
   {
     icon: Bot,
-    title: 'Поиск пропавших с Gemini AI',
-    badge: 'Gemini 4 Hydrogen',
-    description: 'Интеллектуальный расчет наиболее вероятных секторов поиска туриста на базе погодных условий, опыта, рельефа и Zod-схем.',
+    title: 'Расчёт секторов поиска (SAR)',
+    badge: 'Демонстрационный режим',
+    description: 'Эвристический расчёт вероятных секторов поиска по погоде, рельефу и маршруту. Ответ помечается meta.mode = simulated; живая модель включается только при SAR_AI_MODE=live.',
   },
   {
     icon: Activity,
@@ -76,7 +78,7 @@ const coreCapabilities = [
 const techStack = [
   { name: 'Next.js 15 (App Router)', category: 'Frontend / Fullstack', description: 'Современный React-фреймворк со standalone-сборкой и API роутами.' },
   { name: 'React 18 & TypeScript 5', category: 'Ядро и Типизация', description: 'Строгая типизация всех слоев предметной области и UI-компонентов.' },
-  { name: 'Google Gemini 4 Hydrogen & Genkit', category: 'Искусственный интеллект', description: 'Серверная генерация секторов поиска пропавших (SAR), Zod-валидация и аудит.' },
+  { name: 'Детерминированный SAR-планировщик (+ Genkit опционально)', category: 'Искусственный интеллект', description: 'Эвристический расчёт секторов поиска с Zod-валидацией и пометкой simulated; Genkit используется только в dev-UI.' },
   { name: 'Leaflet, React-Leaflet & MarkerCluster', category: 'Картография', description: 'Интерактивные карты с кластеризацией участников (leaflet.markercluster).' },
   { name: 'OpenTopoMap & CyclOSM', category: 'Топо-слои', description: 'Карты с изолиниями высот, рельефом и горной классификацией троп.' },
   { name: 'BRouter Routing Engine', category: 'Навигация', description: 'Оптимизированный пешеходный алгоритм прокладки треков по тропам.' },
@@ -155,7 +157,7 @@ export default function AboutApp() {
         <section className="text-center space-y-4 pt-2">
           <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-primary/10 border border-primary/20 text-primary text-xs font-semibold uppercase tracking-wider">
             <Compass className="size-3.5" />
-            Версия 0.5.2 • ВИС31 (09.03.02)
+            Версия 0.9.0 • ВИС31 (09.03.02)
           </div>
           <h1 className="text-3xl md:text-5xl font-extrabold tracking-tight bg-clip-text text-transparent bg-gradient-to-r from-foreground via-primary to-foreground">
             О приложении Treeline Tracker
@@ -167,9 +169,12 @@ export default function AboutApp() {
 
         {/* Navigation Tabs */}
         <Tabs defaultValue="features" className="w-full">
-          <TabsList className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 h-auto p-1 bg-muted/60 backdrop-blur rounded-xl gap-1">
+          <TabsList className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-7 h-auto p-1 bg-muted/60 backdrop-blur rounded-xl gap-1">
             <TabsTrigger value="features" className="text-xs md:text-sm py-2">
               Возможности
+            </TabsTrigger>
+            <TabsTrigger value="roles" className="text-xs md:text-sm py-2">
+              Роли и доступ
             </TabsTrigger>
             <TabsTrigger value="architecture" className="text-xs md:text-sm py-2">
               Архитектура
@@ -247,6 +252,60 @@ export default function AboutApp() {
           </TabsContent>
 
           {/* TAB 2: Architecture & Diagrams */}
+
+          {/* TAB: Roles & access (single source of truth: core/security/permissions.ts) */}
+          <TabsContent value="roles" className="space-y-6 mt-6">
+            <Card className="bg-card/60 border-border/50">
+              <CardHeader>
+                <CardTitle className="text-lg flex items-center gap-2">
+                  <ShieldCheck className="size-5 text-primary" />
+                  Роли и разграничение доступа (RBAC)
+                </CardTitle>
+                <CardDescription>
+                  Матрица ниже — это тот же источник, по которому интерфейс скрывает недоступные
+                  действия, а сервер отклоняет запросы. Роль назначается сервером, не браузером.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  {ROLE_ORDER.map((role) => {
+                    const meta = ROLE_PERMISSIONS[role];
+                    const granted = Object.values(meta.permissions).filter(Boolean).length;
+                    return (
+                      <div
+                        key={`about-role-${role}`}
+                        className="p-3 rounded-lg bg-muted/30 border border-border/50 space-y-1"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-sm font-semibold text-foreground">{meta.label}</span>
+                          <Badge variant="outline" className="text-[10px] font-mono">
+                            {granted}/{Object.keys(meta.permissions).length}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] text-muted-foreground leading-snug">
+                          {meta.description}
+                        </p>
+                        {meta.requiresMfa && (
+                          <p className="text-[10px] text-amber-500">
+                            Персональные данные — только после подтверждения MFA
+                          </p>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+                <div className="rounded-lg border border-border/60 bg-background/60 p-3">
+                  <RoleCapabilitiesPanel />
+                </div>
+                <p className="text-[11px] text-muted-foreground leading-relaxed">
+                  Ограничения реализации: интерфейс — подсказка, а не граница безопасности. Любая
+                  мутация данных проверяется на сервере по подписи сессии; подделка роли в браузере
+                  приводит к отказу 403, а не к расширению прав.
+                </p>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
           <TabsContent value="architecture" className="space-y-6 mt-6">
             <Card className="bg-card/60 border-border/50">
               <CardHeader>

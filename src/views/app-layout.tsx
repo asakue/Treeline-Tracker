@@ -12,6 +12,9 @@ import { useAppContext } from '@/entities/app';
 import ViewLoader from '@/shared/ui/feedback/view-loader';
 import ViewErrorBoundary from '@/shared/ui/feedback/view-error-boundary';
 import { getViewDefinition } from '@/views/navigation/view-registry';
+import { AccessDenied } from '@/features/auth/ui/role-gate';
+import { Rbac, ROLE_PERMISSIONS } from '@/core/security/rbac-service';
+import { useSyncExternalStore } from 'react';
 import { AuditLogger } from '@/core/transport/audit-logger';
 
 import LocationTracker from '@/views/location-tracker';
@@ -25,6 +28,7 @@ import AnalyticsView from '@/views/analytics-view';
 import AboutUs from '@/views/info/about-us';
 import AboutApp from '@/views/info/about-app';
 import ExpeditionStatusBar from '@/features/expedition/ui/expedition-status-bar';
+import { DemoModeBanner } from '@/features/demo-mode';
 
 const MapView = dynamic(() => import('@/views/map-view'), {
   ssr: false,
@@ -44,6 +48,11 @@ export default function AppLayout() {
   const isMobile = useIsMobile();
   const activeDef = getViewDefinition(activeView);
   const [isBrowserOffline, setIsBrowserOffline] = useState(false);
+  const sessionRole = useSyncExternalStore(
+    (listener: () => void) => Rbac.subscribe(listener),
+    () => Rbac.getSession().role,
+    () => Rbac.getSession().role
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -59,6 +68,29 @@ export default function AppLayout() {
   }, []);
 
   const renderViewContent = () => {
+    // Role guard: a view the role may not use is replaced by an explanation, not silently rendered.
+    if (activeDef.allowedRoles && !activeDef.allowedRoles.includes(sessionRole)) {
+      return (
+        <div className="p-4 sm:p-6 max-w-2xl mx-auto">
+          <AccessDenied
+            title={`Раздел «${activeDef.label}» недоступен`}
+            reason={`Раздел доступен ролям: ${activeDef.allowedRoles
+              .map((role) => ROLE_PERMISSIONS[role].label)
+              .join(', ')}. Роль назначается администратором на сервере.`}
+            action={
+              <button
+                type="button"
+                onClick={() => setView('map')}
+                className="mt-1 text-[11px] text-primary hover:underline cursor-pointer"
+              >
+                Вернуться к карте
+              </button>
+            }
+          />
+        </div>
+      );
+    }
+
     switch (activeView) {
       case 'tracker':
         return <LocationTracker />;
@@ -188,6 +220,7 @@ export default function AppLayout() {
         {!isMobile && <DesktopSidebar />}
         <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden relative">
           <ExpeditionStatusBar />
+          <DemoModeBanner />
           {isBrowserOffline && (
             <div
               role="status"

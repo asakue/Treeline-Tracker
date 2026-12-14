@@ -20,6 +20,7 @@ import { Input } from '@/shared/ui/forms/input';
 import { Label } from '@/shared/ui/primitives/label';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { Rbac, ROLE_PERMISSIONS, type AuthSession } from '@/core/security/rbac-service';
+import { RoleCapabilitiesPanel } from './role-capabilities';
 
 interface SessionSecurityCardProps {
   session: AuthSession;
@@ -111,11 +112,12 @@ export function SessionSecurityCard({ session, onLoggedOut }: SessionSecurityCar
     }
   };
 
-  const handleWipeAndSignOut = () => {
-    Rbac.signOut();
+  const handleWipeAndSignOut = async () => {
+    // Revokes the refresh-token family on the server, then clears local UI state.
+    await Rbac.signOut();
     toast({
       title: 'Сессия завершена',
-      description: 'Кэш токенов и временные ключи очищены',
+      description: 'Серверная сессия отозвана, кэш токенов и временные ключи очищены',
     });
     onLoggedOut();
   };
@@ -185,6 +187,11 @@ export function SessionSecurityCard({ session, onLoggedOut }: SessionSecurityCar
             <span>Продлить токен</span>
           </Button>
         </div>
+      </div>
+
+      {/* What this role may do — the interface follows this matrix */}
+      <div className="p-3 rounded-md bg-card border border-border/70">
+        <RoleCapabilitiesPanel compact />
       </div>
 
       {/* MFA Verification Form if required or unverified */}

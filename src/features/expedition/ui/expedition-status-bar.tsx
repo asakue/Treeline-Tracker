@@ -25,6 +25,7 @@ import { TelemetryIndicators } from './telemetry-indicators';
 import { AuthModal } from '@/features/auth';
 import { ChaosDialog } from './chaos-dialog';
 import { AuditLogDialog } from './audit-log-dialog';
+import { DemoModeToggle } from '@/features/demo-mode';
 import { RoleActionHud } from './role-action-hud';
 import { cn } from '@/shared/lib/utils';
 
@@ -136,10 +137,20 @@ export default function ExpeditionStatusBar() {
       }
     };
 
-    if (typeof navigator !== 'undefined' && 'getBattery' in navigator) {
-      (navigator as any)
-        .getBattery()
-        .then((battery: any) => {
+    const batteryApi = (
+      navigator as Navigator & {
+        getBattery?: () => Promise<{
+          level: number;
+          charging: boolean;
+          addEventListener: (event: string, handler: () => void) => void;
+        }>;
+      }
+    ).getBattery;
+
+    if (typeof navigator !== 'undefined' && typeof batteryApi === 'function') {
+      batteryApi
+        .call(navigator)
+        .then((battery) => {
           if (!isMounted) return;
           batteryObj = battery;
           handleBatteryChange();
@@ -242,7 +253,7 @@ export default function ExpeditionStatusBar() {
             size="sm"
             onClick={() => setIsAuthModalOpen(true)}
             className="h-8 px-2 sm:px-2.5 text-xs gap-1.5 border-border bg-secondary/40 hover:bg-secondary text-foreground font-medium shrink-0"
-            title="Переключить роль (Турист, Инструктор, Спасатель, Администратор)"
+            title="Профиль, безопасность и полномочия текущей роли"
           >
             <RoleIcon className="size-3.5 text-primary shrink-0" />
             <span className="hidden xs:inline max-w-[76px] sm:max-w-none truncate">
@@ -272,33 +283,40 @@ export default function ExpeditionStatusBar() {
             </Button>
           )}
 
-          <Button
-            variant={isChaosActive ? 'destructive' : 'ghost'}
-            size="icon"
-            onClick={() => setIsChaosModalOpen(true)}
-            className={cn(
-              'size-8 shrink-0',
-              !isChaosActive && 'text-muted-foreground hover:text-foreground'
-            )}
-            title="Симулятор отказов связи (Хаос-тестирование)"
-          >
-            <Sliders className="size-4 shrink-0" />
-            <span className="sr-only">Хаос-симулятор</span>
-          </Button>
+          <DemoModeToggle />
 
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => setIsAuditModalOpen(true)}
-            className="size-8 text-muted-foreground hover:text-foreground shrink-0 relative"
-            title="Журнал аудита безопасности и транспорта"
-          >
-            <Terminal className="size-4 shrink-0" />
-            {auditEntries.length > 0 && (
-              <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary pointer-events-none" />
-            )}
-            <span className="sr-only">Журнал событий</span>
-          </Button>
+          {/* Operator-only tools: hidden for roles without the capability (ADR-021). */}
+          {Rbac.hasPermission('canAccessChaosSimulator') && (
+            <Button
+              variant={isChaosActive ? 'destructive' : 'ghost'}
+              size="icon"
+              onClick={() => setIsChaosModalOpen(true)}
+              className={cn(
+                'size-8 shrink-0',
+                !isChaosActive && 'text-muted-foreground hover:text-foreground'
+              )}
+              title="Симулятор отказов связи (Хаос-тестирование)"
+            >
+              <Sliders className="size-4 shrink-0" />
+              <span className="sr-only">Хаос-симулятор</span>
+            </Button>
+          )}
+
+          {Rbac.hasPermission('canViewAuditLog') && (
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setIsAuditModalOpen(true)}
+              className="size-8 text-muted-foreground hover:text-foreground shrink-0 relative"
+              title="Журнал аудита безопасности и транспорта"
+            >
+              <Terminal className="size-4 shrink-0" />
+              {auditEntries.length > 0 && (
+                <span className="absolute top-1 right-1 size-1.5 rounded-full bg-primary pointer-events-none" />
+              )}
+              <span className="sr-only">Журнал событий</span>
+            </Button>
+          )}
         </div>
       </header>
 

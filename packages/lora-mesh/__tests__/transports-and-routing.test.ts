@@ -99,9 +99,14 @@ describe('Transports, Routing, Engine and Crypto', () => {
   });
 
   describe('MqttBridgeTransport', () => {
+    it('refuses to report a connection it does not have', async () => {
+      const mqtt = new MqttBridgeTransport();
+      await expect(mqtt.connect()).rejects.toThrow(/MQTT client is not configured/);
+      expect(mqtt.getStatus()).toBe('ERROR');
+    });
+
     it('should parse incoming ServiceEnvelope, raw MeshPacket, and JSON payloads', async () => {
       const mqtt = new MqttBridgeTransport();
-      await mqtt.connect();
 
       const received: MeshPacket[] = [];
       mqtt.onPacket((p) => received.push(p));

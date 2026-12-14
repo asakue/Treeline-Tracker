@@ -67,36 +67,59 @@ export class MqttBridgeTransport implements ILoRaMeshTransport {
   public async connect(): Promise<void> {
     if (this.status === 'CONNECTED') return;
 
+    // Without a client there is no broker to talk to; reporting CONNECTED would be a lie.
     if (!this.client) {
-      // Mock / standalone offline mode
-      this.setStatus('CONNECTED');
-      return;
+      this.setStatus('ERROR');
+      throw new Error('MqttBridgeTransport: MQTT client is not configured');
     }
 
     this.setStatus('CONNECTING');
     try {
-      this.messageListener = (topic: string, message: Buffer | Uint8Array) => {
-        this.handleIncomingMessage(topic, message);
-      };
+      if (!this.messageListener) {
+        this.messageListener = (topic: string, message: Buffer | Uint8Array) => {
+          this.handleIncomingMessage(topic, message);
+        };
+        this.client.on('message', this.messageListener);
+        this.client.on('error', () => this.setStatus('ERROR'));
+        this.client.on('close', () => this.setStatus('DISCONNECTED'));
+        // Re-subscribe after an automatic reconnect, otherwise the bridge goes silent.
+        this.client.on('connect', () => {
+          void this.subscribeToTopics();
+        });
+      }
 
-      this.client.on('message', this.messageListener);
-      this.client.on('connect', () => {
-        this.setStatus('CONNECTED');
-        this.client?.subscribe(`${this.topicPrefix}/#`);
-      });
-      this.client.on('error', () => {
-        this.setStatus('ERROR');
-      });
-      this.client.on('close', () => {
-        this.setStatus('DISCONNECTED');
-      });
-
-      this.client.subscribe(`${this.topicPrefix}/#`);
+      this.client.connect?.();
+      await this.subscribeToTopics();
       this.setStatus('CONNECTED');
     } catch (err: any) {
       this.setStatus('ERROR');
       throw new Error(`MQTT connection failed: ${err.message}`);
     }
+  }
+
+  /** Subscribes and resolves once the broker acknowledged (SUBACK), so callers may publish. */
+  private subscribeToTopics(): Promise<void> {
+    const client = this.client;
+    if (!client) return Promise.reject(new Error('MQTT client is not configured'));
+
+    return new Promise<void>((resolve, reject) => {
+      let settled = false;
+      // Some brokers never ack a wildcard subscription; publishing still works, so do not hang.
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      }, 2000);
+
+      client.subscribe(`${this.topicPrefix}/#`, {}, (err: Error | null) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (err) reject(err);
+        else resolve();
+      });
+    });
   }
 
   public handleIncomingMessage(topic: string, message: Buffer | Uint8Array): void {

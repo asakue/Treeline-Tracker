@@ -301,14 +301,27 @@ export default function AboutUs() {
             })}
           </div>
 
-          <Card className="bg-muted/40 border-border/50 text-center p-6">
-            <div className="max-w-2xl mx-auto space-y-4">
+          <Card className="bg-muted/40 border-border/50 p-6">
+            <div className="max-w-3xl mx-auto space-y-3">
               <h3 className="text-lg font-bold flex items-center justify-center gap-2">
                 <Cpu className="size-5 text-primary" />
-                Аппаратный вектор развития: LoRa & Mesh-радиоканал
+                Радиоканал LoRa / MQTT: что уже работает
               </h3>
               <p className="text-xs md:text-sm text-muted-foreground">
-                В дорожной карте проекта заложена прямая интеграция со спецификацией MeshCore и энергоэффективными радиомодулями LoRa (868/915 МГц) для полной независимости от сотовых операторов в радиусе до 15–20 км в горах.
+                Меш-канал реализован: браузер подключается к шлюзу по MQTT-over-WebSocket, пакеты
+                кодируются в Meshtastic-конверт и уходят в топик treeline/&lt;канал&gt;/x, приём
+                декодируется тем же движком. Автопереподключение, повторная подписка и понятные
+                причины отказа брокера — часть протокола.
+              </p>
+              <p className="text-xs md:text-sm text-muted-foreground">
+                Ограничение: для работы нужен развёрнутый Mosquitto с WebSocket-листенером
+                (wss:// в production). Пока шлюз не настроен, интерфейс честно показывает «mesh
+                offline», а трафик идёт через интернет-канал или оффлайн-очередь — без имитации
+                успешной радиопередачи.
+              </p>
+              <p className="text-xs md:text-sm text-muted-foreground">
+                Аппаратная часть (приёмопередатчики 868/915 МГц, WebSerial/WebBluetooth-адаптеры)
+                поддержана в пакете @treeline/lora-mesh и подключается без изменений приложения.
               </p>
             </div>
           </Card>

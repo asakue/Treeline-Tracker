@@ -33,6 +33,11 @@ import {
 import { UserPlus, Waypoints, Trash2, ShieldCheck, User, Calendar } from 'lucide-react';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import type { Group, Member } from '@/core/domain/types';
+import { formatCoordinates } from '@/core/domain/geo';
+
+/** Default map centre for new groups (Elbrus area) until the device reports a fix. */
+const DEFAULT_MEMBER_LATITUDE = 43.355;
+const DEFAULT_MEMBER_LONGITUDE = 42.4392;
 import { Avatar, AvatarImage, AvatarFallback } from '@/shared/ui/primitives/avatar';
 import { Badge } from '@/shared/ui/primitives/badge';
 import { Label } from '@/shared/ui/primitives/label';
@@ -142,7 +147,9 @@ export default function CreateGroupForm({
           role: 'LEADER',
           status: 'На тропе',
           battery: 98,
-          coords: '43.3550° с.ш., 42.4392° в.д.',
+          latitude: DEFAULT_MEMBER_LATITUDE,
+          longitude: DEFAULT_MEMBER_LONGITUDE,
+          coords: formatCoordinates(DEFAULT_MEMBER_LATITUDE, DEFAULT_MEMBER_LONGITUDE),
           phone: userPhone || '+7 (900) 000-00-01',
           emergencyContact: userEmergency || 'Доверенное лицо (+7 900 111-22-33)',
           lastUpdate: 'только что',
@@ -192,6 +199,7 @@ export default function CreateGroupForm({
       role: newMemberRole,
       status: 'На тропе',
       battery: 100,
+      // No numeric position yet: the member is listed until the device reports GPS.
       coords: 'Ожидание геоданных',
       phone: newMemberPhone.trim() || undefined,
       emergencyContact: newMemberEmergency.trim() || undefined,

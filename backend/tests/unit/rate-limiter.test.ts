@@ -1,11 +1,14 @@
 /**
- * @fileoverview Unit Tests for Sliding Window Rate Limiter & Emergency SOS Priority Bypass
+ * @fileoverview Unit Tests for the Sliding Window Rate Limiter.
+ *
+ * Regression focus: rate limiting must never be disabled by client input (headers or body).
+ * Distress traffic gets a dedicated high-burst tier instead.
  */
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { SlidingWindowRateLimiter } from '../../src/middleware/rate-limiter.js';
 
-describe('Sliding-Window Rate Limiter & SOS Priority Bypass', () => {
+describe('Sliding-Window Rate Limiter (tiers, no client-controlled bypass)', () => {
   let limiter: SlidingWindowRateLimiter;
 
   beforeEach(() => {
@@ -15,6 +18,7 @@ describe('Sliding-Window Rate Limiter & SOS Priority Bypass', () => {
       apiTier: { windowMs: 60 * 1000, maxRequests: 10 },
       telemetryTier: { windowMs: 60 * 1000, maxRequests: 20 },
       meshTier: { windowMs: 60 * 1000, maxRequests: 15 },
+      emergencyTier: { windowMs: 60 * 1000, maxRequests: 1000 },
     });
   });
 
@@ -84,13 +88,13 @@ describe('Sliding-Window Rate Limiter & SOS Priority Bypass', () => {
     expect(next).toHaveBeenCalledTimes(6);
   });
 
-  it('CRITICAL: /api/v1/emergency/sos NEVER rate limits under any circumstances (100 rapid requests)', () => {
+  it('gives the SOS endpoint a dedicated high-burst tier instead of an unlimited bypass', () => {
     const middleware = limiter.middleware();
     const req: any = {
       path: '/api/v1/emergency/sos',
       socket: { remoteAddress: '10.0.0.99' },
       headers: {},
-      body: { type: 'MEDICAL', isEmergency: true },
+      body: { type: 'MEDICAL' },
     };
     const headers: Record<string, any> = {};
     const res: any = {
@@ -100,23 +104,29 @@ describe('Sliding-Window Rate Limiter & SOS Priority Bypass', () => {
     };
     const next = vi.fn();
 
-    // Send 100 rapid distress requests from the same IP
+    // The emergency tier is 1000 requests/minute in this fixture: a human burst of 100 is fine.
     for (let i = 0; i < 100; i++) {
       middleware(req, res, next);
     }
 
-    // All 100 must be immediately allowed through with priority bypass header
     expect(next).toHaveBeenCalledTimes(100);
     expect(res.status).not.toHaveBeenCalledWith(429);
-    expect(headers['X-RateLimit-Bypass']).toBe('EMERGENCY_PRIORITY_SOS');
+    expect(headers['X-RateLimit-Limit']).toBe(1000);
+    expect(headers['X-RateLimit-Bypass']).toBeUndefined();
+
+    // …but the channel is still bounded: sustained abuse is rejected.
+    for (let i = 0; i < 1000; i++) {
+      middleware(req, res, next);
+    }
+    expect(res.status).toHaveBeenCalledWith(429);
   });
 
-  it('CRITICAL: requests carrying X-Emergency-Priority: SOS header bypass all limits', () => {
+  it('never lets a client switch rate limiting off through headers', () => {
     const middleware = limiter.middleware();
     const req: any = {
       path: '/api/v1/telemetry/batch',
       socket: { remoteAddress: '10.0.0.88' },
-      headers: { 'x-emergency-priority': 'SOS' },
+      headers: { 'x-emergency-priority': 'SOS', 'x-ratelimit-bypass': 'EMERGENCY_PRIORITY_SOS' },
     };
     const headers: Record<string, any> = {};
     const res: any = {
@@ -126,35 +136,49 @@ describe('Sliding-Window Rate Limiter & SOS Priority Bypass', () => {
     };
     const next = vi.fn();
 
-    for (let i = 0; i < 50; i++) {
+    // Telemetry tier is 20 req/min in this fixture.
+    for (let i = 0; i < 25; i++) {
       middleware(req, res, next);
     }
 
-    expect(next).toHaveBeenCalledTimes(50);
-    expect(headers['X-RateLimit-Bypass']).toBe('EMERGENCY_PRIORITY_SOS');
+    expect(next).toHaveBeenCalledTimes(20);
+    expect(res.status).toHaveBeenCalledWith(429);
+    expect(headers['X-RateLimit-Bypass']).toBeUndefined();
   });
 
-  it('CRITICAL: requests carrying body isEmergency: true bypass limits', () => {
+  it('never lets a client switch rate limiting off through the request body', () => {
     const middleware = limiter.middleware();
     const req: any = {
       path: '/api/v1/telemetry/batch',
       socket: { remoteAddress: '10.0.0.77' },
       headers: {},
-      body: { isEmergency: true },
+      body: { isEmergency: true, priority: 'ALERT' },
     };
-    const headers: Record<string, any> = {};
-    const res: any = {
-      setHeader: (k: string, v: any) => { headers[k] = v; },
-      status: vi.fn().mockReturnThis(),
-      json: vi.fn(),
-    };
+    const res: any = { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() };
     const next = vi.fn();
 
-    for (let i = 0; i < 50; i++) {
+    for (let i = 0; i < 25; i++) {
       middleware(req, res, next);
     }
 
-    expect(next).toHaveBeenCalledTimes(50);
-    expect(headers['X-RateLimit-Bypass']).toBe('EMERGENCY_PRIORITY_SOS');
+    expect(next).toHaveBeenCalledTimes(20);
+    expect(res.status).toHaveBeenCalledWith(429);
+  });
+
+  it('does not let an emergency path other than the SOS endpoint inherit the burst tier', () => {
+    const middleware = limiter.middleware();
+    const req: any = {
+      path: '/api/v1/emergency/history',
+      socket: { remoteAddress: '10.0.0.55' },
+      headers: {},
+    };
+    const res: any = { setHeader: vi.fn(), status: vi.fn().mockReturnThis(), json: vi.fn() };
+    const next = vi.fn();
+
+    for (let i = 0; i < 15; i++) middleware(req, res, next);
+
+    // Falls back to the API tier (10 req/min in this fixture).
+    expect(next).toHaveBeenCalledTimes(10);
+    expect(res.status).toHaveBeenCalledWith(429);
   });
 });

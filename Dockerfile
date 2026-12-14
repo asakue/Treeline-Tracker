@@ -40,6 +40,7 @@ ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
+# AUTH_JWT_SECRET is validated at first use and must be provided at runtime.
 
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
@@ -49,6 +50,10 @@ COPY --from=builder /app/public ./public
 # Copy standalone production artifacts
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# Durable directory for the account store and the server data store (mount a volume here).
+ENV TREELINE_DATA_DIR=/app/.data
+RUN mkdir -p /app/.data && chown -R nextjs:nodejs /app/.data
 
 USER nextjs
 

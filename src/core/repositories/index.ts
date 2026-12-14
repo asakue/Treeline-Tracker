@@ -1,7 +1,10 @@
 /**
- * @fileoverview Core Repository Facade
- * Decoupled from Firebase; re-exports production REST repository container & singletons
- * from @/infrastructure/repositories for 100% backward compatibility.
+ * @fileoverview Core repository contracts (deep facade).
+ *
+ * `core` describes *what* a repository must do; it never decides *which* implementation runs.
+ * Wiring lives in `src/infrastructure/repositories` and is imported from the composition edges
+ * (views, providers, app hooks) — not from here, so the layer direction stays `app → infrastructure
+ * → core` (audit item P1-3).
  */
 
-export * from '@/infrastructure/repositories';
+export * from './interfaces';

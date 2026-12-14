@@ -37,6 +37,7 @@ import {
   GeofenceDebouncer,
   type DebouncedGeofenceEvaluation,
 } from '@/core/location';
+import { toPosition } from '@/core/domain/member-position';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { cn } from '@/shared/lib/utils';
 
@@ -179,13 +180,9 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
     const activeHikers = activeGroup?.hikers || [];
     const validCoords: [number, number][] = [];
     activeHikers.forEach((h) => {
-      const matches = h.coords?.match(/[-+]?\d*\.?\d+/g);
-      if (matches && matches.length >= 2) {
-        const lat = parseFloat(matches[0]);
-        const lng = parseFloat(matches[1]);
-        if (isValidLatLng(lat, lng)) {
-          validCoords.push([lat, lng]);
-        }
+      const position = toPosition(h);
+      if (position) {
+        validCoords.push([position.latitude, position.longitude]);
       }
     });
 
@@ -507,13 +504,12 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
     });
 
     activeHikers.forEach((hiker) => {
-      const coordsStr = hiker.coords;
-      const matches = coordsStr?.match(/[-+]?\d*\.?\d+/g);
-      if (matches && matches.length >= 2) {
-        const lat = parseFloat(matches[0]);
-        const lon = parseFloat(matches[1]);
+      const hikerPosition = toPosition(hiker);
+      if (hikerPosition) {
+        const lat = hikerPosition.latitude;
+        const lon = hikerPosition.longitude;
 
-        if (isValidLatLng(lat, lon)) {
+        {
           const position: [number, number] = [lat, lon];
 
           let navInfo: { crossTrack?: any; direction?: any } | undefined;
@@ -571,36 +567,30 @@ export default function MapView({ centerOn }: { centerOn?: [number, number] }) {
     const safeRadius = activeGroup?.safeRadiusMeters || 500;
     const breaches: DebouncedGeofenceEvaluation[] = [];
 
-    if (leaderHiker && leaderHiker.coords) {
-      const leaderMatches = leaderHiker.coords.match(/[-+]?\d*\.?\d+/g);
-      if (leaderMatches && leaderMatches.length >= 2) {
-        const leaderLat = parseFloat(leaderMatches[0]);
-        const leaderLng = parseFloat(leaderMatches[1]);
+    const leaderPosition = toPosition(leaderHiker);
 
-        if (isValidLatLng(leaderLat, leaderLng)) {
+    if (leaderHiker && leaderPosition) {
+      const leaderLat = leaderPosition.latitude;
+      const leaderLng = leaderPosition.longitude;
+      {
+        {
           activeHikers.forEach((hiker) => {
-            if (hiker.id !== leaderHiker.id && hiker.coords) {
-              const hMatch = hiker.coords.match(/[-+]?\d*\.?\d+/g);
-              if (hMatch && hMatch.length >= 2) {
-                const hLat = parseFloat(hMatch[0]);
-                const hLng = parseFloat(hMatch[1]);
-                if (isValidLatLng(hLat, hLng)) {
-                  const evalRes = debouncerRef.current.evaluate(
-                    hiker.id,
-                    {
-                      latitude: hLat,
-                      longitude: hLng,
-                      name: hiker.name,
-                      timestamp: hiker.lastLocation?.timestamp,
-                    },
-                    { latitude: leaderLat, longitude: leaderLng },
-                    safeRadius,
-                    hiker.status === 'SOS'
-                  );
-                  if (evalRes.status === 'BREACH' && evalRes.isConfirmed) {
-                    breaches.push(evalRes);
-                  }
-                }
+            const hikerPosition = toPosition(hiker);
+            if (hiker.id !== leaderHiker.id && hikerPosition) {
+              const evalRes = debouncerRef.current.evaluate(
+                hiker.id,
+                {
+                  latitude: hikerPosition.latitude,
+                  longitude: hikerPosition.longitude,
+                  name: hiker.name,
+                  timestamp: hiker.lastLocation?.timestamp,
+                },
+                { latitude: leaderLat, longitude: leaderLng },
+                safeRadius,
+                hiker.status === 'SOS'
+              );
+              if (evalRes.status === 'BREACH' && evalRes.isConfirmed) {
+                breaches.push(evalRes);
               }
             }
           });

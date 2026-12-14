@@ -5,13 +5,23 @@
  */
 
 import { TransportPacket, TransportStatus } from './interfaces';
+import type { MeshLink } from './mesh-link';
 import { InternetTransport } from './internet-transport';
-import { MockMeshCoreTransport } from './meshcore-transport';
+import { MeshCoreTransport } from './meshcore-transport';
 import { OfflineQueue } from './offline-queue';
 import { ChaosSimulator } from './chaos-simulator';
 import { AuditLogger } from './audit-logger';
 import { SecurePacketService } from '@/core/security/secure-packet-service';
 import { IdentityManager } from '@/core/security/identity-manager';
+import { demoMode } from '@/core/demo/demo-mode';
+import type { PrivacyMode } from '@/core/domain/types';
+
+const PRIVACY_MODES: readonly PrivacyMode[] = ['NORMAL', 'REDUCED', 'STEALTH', 'EMERGENCY'];
+
+/** Narrows an untrusted payload field to a privacy mode without a cast. */
+function parsePrivacyMode(value: unknown): PrivacyMode {
+  return PRIVACY_MODES.find((mode) => mode === value) ?? 'NORMAL';
+}
 
 type StatusListener = (status: TransportStatus) => void;
 
@@ -20,7 +30,7 @@ const RETRY_MAX_DELAY_MS = 30000;
 
 class TransportManagerService {
   private internetTransport = new InternetTransport();
-  private meshCoreTransport = new MockMeshCoreTransport();
+  private meshCoreTransport = new MeshCoreTransport();
   private offlineQueue = new OfflineQueue();
 
   private totalPacketsSent = 0;
@@ -31,6 +41,8 @@ class TransportManagerService {
   private retryAttempt = 0;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners: Set<StatusListener> = new Set();
+  /** Cached real mesh link state, so `getStatus()` can stay synchronous for the UI. */
+  private meshOnline = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -45,6 +57,7 @@ class TransportManagerService {
       }
     }
     ChaosSimulator.subscribe(() => this.handleNetworkChange());
+    void this.refreshMeshAvailability();
   }
 
   private clearRetryTimer() {
@@ -76,7 +89,21 @@ class TransportManagerService {
     }, delay);
   }
 
+  /** Injects the real mesh link (called by the infrastructure bootstrap). */
+  public attachMeshLink(link: MeshLink | null): void {
+    this.meshCoreTransport.attachMeshLink(link);
+    void this.refreshMeshAvailability();
+  }
+
+  /** Refreshes the cached mesh availability (kept synchronous for the UI). */
+  public async refreshMeshAvailability(): Promise<boolean> {
+    this.meshOnline = await this.meshCoreTransport.isAvailable();
+    this.notifyStatus();
+    return this.meshOnline;
+  }
+
   private handleNetworkChange() {
+    void this.refreshMeshAvailability();
     this.notifyStatus();
     if (ChaosSimulator.isInternetAvailable() || ChaosSimulator.isMeshAvailable()) {
       this.retryAttempt = 0;
@@ -89,7 +116,11 @@ class TransportManagerService {
 
   public getStatus(): TransportStatus {
     const isInternetOnline = ChaosSimulator.isInternetAvailable();
-    const isMeshOnline = ChaosSimulator.isMeshAvailable();
+    // In demo mode the mesh is the synthetic radio switch; otherwise it is the real link state,
+    // cached because the UI reads this status synchronously.
+    const isMeshOnline = demoMode.isEnabled()
+      ? ChaosSimulator.isMeshAvailable()
+      : this.meshOnline;
 
     let activeChannel: TransportStatus['activeChannel'] = 'OFFLINE_QUEUE';
     if (isInternetOnline) {
@@ -135,7 +166,7 @@ class TransportManagerService {
             recipientOrGroupId: groupId,
             groupKeyBase64: groupKey,
             sequenceNumber: Date.now(),
-            privacyMode: (fullPacket.payload?.privacyMode as any) || 'NORMAL',
+            privacyMode: parsePrivacyMode(fullPacket.payload?.privacyMode),
           });
           if (securePacket) {
             fullPacket.securePacket = securePacket;

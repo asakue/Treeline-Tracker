@@ -51,7 +51,8 @@ import {
 import { cn } from '@/shared/lib/utils';
 import { useAppContext } from '@/entities/app';
 import CreateGroupForm from '@/features/group-management/ui/create-group-form';
-import type { Group } from '@/entities/group';
+import type { Group, Hiker } from '@/entities/group';
+import { describePosition, toPosition } from '@/core/domain/member-position';
 import { useToast } from '@/shared/ui/feedback/use-toast';
 import { offlineMapCache } from '@/features/map/lib/offline-map-cache';
 
@@ -80,17 +81,10 @@ const statusInfo: Record<string, { icon: React.ElementType; className: string; d
   },
 };
 
-const parseCoords = (coords?: string): [number, number] | null => {
-  if (!coords) return null;
-  const matches = coords.match(/[-+]?\d*\.?\d+/g);
-  if (matches && matches.length >= 2) {
-    const lat = parseFloat(matches[0]);
-    const lon = parseFloat(matches[1]);
-    if (!Number.isNaN(lat) && !Number.isNaN(lon)) {
-      return [lat, lon];
-    }
-  }
-  return null;
+/** Numeric position of a member — never parsed from the display label here (see member-position). */
+const positionOf = (hiker: Hiker | undefined): [number, number] | null => {
+  const position = toPosition(hiker);
+  return position ? [position.latitude, position.longitude] : null;
 };
 
 export default function LocationTracker() {
@@ -153,18 +147,13 @@ export default function LocationTracker() {
     setIsDownloadingMap(true);
     setDownloadProgress(0);
 
-    const firstHiker = selectedGroup?.hikers?.find((h) => h.lastLocation || h.coords);
+    const firstHiker = selectedGroup?.hikers?.find((h) => toPosition(h) !== null);
     let centerLat = 43.355;
     let centerLon = 42.439;
-    if (firstHiker?.lastLocation) {
-      centerLat = firstHiker.lastLocation.latitude;
-      centerLon = firstHiker.lastLocation.longitude;
-    } else if (firstHiker?.coords) {
-      const parsed = parseCoords(firstHiker.coords);
-      if (parsed) {
-        centerLat = parsed[0];
-        centerLon = parsed[1];
-      }
+    const firstPosition = toPosition(firstHiker);
+    if (firstPosition) {
+      centerLat = firstPosition.latitude;
+      centerLon = firstPosition.longitude;
     }
 
     try {
@@ -205,8 +194,10 @@ export default function LocationTracker() {
     if (setActiveGroupId) setActiveGroupId(id);
   };
 
-  const handleShowOnMap = (coords?: string) => {
-    const parsed = parseCoords(coords);
+  const handleShowOnMap = (
+    hiker?: Parameters<typeof positionOf>[0]
+  ) => {
+    const parsed = positionOf(hiker);
     if (parsed) {
       setView('map', { centerOn: parsed });
     } else {
@@ -414,7 +405,7 @@ export default function LocationTracker() {
               variant="secondary"
               size="sm"
               className="gap-1.5 shrink-0 self-start sm:self-center"
-              onClick={() => handleShowOnMap(hikers[0]?.coords)}
+              onClick={() => handleShowOnMap(hikers[0])}
             >
               <Navigation className="size-3.5 text-primary" />
               <span>Показать группу на карте</span>
@@ -607,13 +598,13 @@ export default function LocationTracker() {
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground min-w-0">
                     <MapPin className="size-3.5 text-primary shrink-0" />
                     <span className="font-mono tabular-nums truncate">
-                      {hiker.coords || 'Координаты скрыты'}
+                      {describePosition(hiker)}
                     </span>
                   </div>
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => handleShowOnMap(hiker.coords)}
+                    onClick={() => handleShowOnMap(hiker)}
                     className="h-7 px-2 text-xs text-primary hover:text-primary hover:bg-primary/10 shrink-0 gap-1"
                   >
                     <span>На карте</span>
