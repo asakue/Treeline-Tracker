@@ -60,9 +60,12 @@ COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 ENV TREELINE_DATA_DIR=/app/.data
 RUN mkdir -p /app/.data && chown -R nextjs:nodejs /app/.data
 
-USER nextjs
+# A mounted volume arrives owned by root and hides the directory created above, so the container
+# starts as root just long enough to hand the data directory to  and then drops privileges.
+COPY --chown=root:root docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
 
 EXPOSE 3000
 
-CMD ["node", "server.js"]
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
