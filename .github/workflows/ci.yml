@@ -35,13 +35,25 @@ jobs:
         run: npm ci
 
       # Secrets are a hard gate: a verified leak fails the build (no continue-on-error).
+      # The commit range differs per event: on a push it is event.before..event.after, in a pull
+      # request it is base..head. When no range exists (the very first push of a repository has an
+      # all-zero "before"), scan the whole history instead of failing on "BASE and HEAD are the same".
       - name: TruffleHog OSS secret scan
-        uses: trufflesecurity/trufflehog@main
-        with:
-          path: ./
-          base: ${{ github.event.repository.default_branch }}
-          head: HEAD
-          extra_args: --only-verified
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          AFTER: ${{ github.event.after }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT_NAME" = "pull_request" ]; then BASE="$PR_BASE"; HEAD="$PR_HEAD"; else BASE="$BEFORE"; HEAD="$AFTER"; fi
+          echo "range: ${BASE:-<none>}..${HEAD:-<none>}"
+          if [ -z "$BASE" ] || [ "$BASE" = "$HEAD" ] || [[ "$BASE" =~ ^0+$ ]]; then
+            echo 'No usable commit range — scanning the full history'
+            docker run --rm -v "$PWD:/repo" ghcr.io/trufflesecurity/trufflehog:latest               git file:///repo --branch HEAD --fail --no-update --only-verified
+          else
+            docker run --rm -v "$PWD:/repo" ghcr.io/trufflesecurity/trufflehog:latest               git file:///repo --since-commit "$BASE" --branch HEAD --fail --no-update --only-verified
+          fi
 
       - name: Repository credential scan
         run: npm run security:scan
